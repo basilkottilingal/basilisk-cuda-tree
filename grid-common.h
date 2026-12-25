@@ -1,6 +1,10 @@
 #ifndef _GRID_COMMON_H_
 #define _GRID_COMMON_H_
 
+  #ifdef _MPI
+  #  error "gpu tree + MPI not available"
+  #endif
+
   #ifndef dimension
   #  error "dimension must be defined as 1, 2 or 3"
   #elif (dimension < 1) || (dimension > 3)

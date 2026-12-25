@@ -4,7 +4,7 @@
 #
 # usage: ./test.sh [-v] [nogpu]
 #   -v      show the output of all the tests, not only of those which fail
-#   nogpu   skip the test which needs a graphics card
+#   nogpu   skip the tests which need a graphics card
 
 cd "$(dirname "$0")" || exit 1
 export BASILISK=$(realpath ../../src)
@@ -43,6 +43,15 @@ kernel() {
   nvcc -arch=sm_86 -O2 -Ddimension=3 test-nano-vdb.cu nano-vdb.o -o t && ./t
 }
 
+# a Basilisk mesh, looked up in a kernel: level
+treegpu() {
+  gcc -std=c99 -O2 -Ddimension=3 -c nano-vdb.c -o nano-vdb.o &&
+  nvcc -arch=sm_86 -O2 -Ddimension=3 -DNVDB_NO_MAIN -c test-nano-vdb.cu -o gpu.o &&
+  $BASILISK/qcc -O2 -Wall -disable-dimensions -grid=octree \
+    test-tree-gpu.c nano-vdb.o gpu.o -o t -L$(dirname $(which nvcc))/../lib64 \
+    -lcudart_static -lstdc++ -ldl -lrt -lpthread -lm && ./t $1
+}
+
 names=()
 run() { # name function arguments
   local dir=$B/${#names[@]}
@@ -60,7 +69,10 @@ run "tree 2D, periodic all"   tree 2 quadtree 7 3
 run "tree 3D"                 tree 3 octree 6 0
 run "tree 3D, periodic x"     tree 3 octree 6 1
 run "tree 3D, periodic all"   tree 3 octree 6 3
-[ $gpu = 1 ] && run "lookup 3D, GPU" kernel
+if [ $gpu = 1 ]; then
+  run "lookup 3D, GPU"        kernel
+  run "tree 3D depth 15, GPU" treegpu 15
+fi
 wait
 
 failed=0

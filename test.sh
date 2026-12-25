@@ -2,9 +2,10 @@
 # Builds and runs all the tests, in parallel. Everything is built in a
 # temporary folder: nothing is written here or in src/.
 #
-# usage: ./test.sh [-v] [nogpu]
+# usage: ./test.sh [-v] [nogpu] [name]
 #   -v      show the output of all the tests, not only of those which fail
 #   nogpu   skip the tests which need a graphics card
+#   name    only run the tests whose name contains this, e.g. links
 
 cd "$(dirname "$0")" || exit 1
 export BASILISK=$(realpath ../../src)
@@ -13,12 +14,13 @@ SAN="-g -O1 -fsanitize=address,undefined"
 B=$(mktemp -d) || exit 1
 trap 'rm -rf "$B"' EXIT
 
-verbose=0 gpu=1
+verbose=0 gpu=1 only=
 for arg in "$@"; do
   case $arg in
     -v)    verbose=1 ;;
     nogpu) gpu=0 ;;
-    *)     sed -n '2,7s/^# \?//p' "$0"; exit 1 ;;
+    -*)    sed -n '2,9s/^# \?//p' "$0"; exit 1 ;;
+    *)     only=$arg ;;
   esac
 done
 
@@ -52,8 +54,27 @@ treegpu() {
     -lcudart_static -lstdc++ -ldl -lrt -lpthread -lm && ./t $1
 }
 
+# links and copies of fields: dimension grid level periodic
+links() {
+  gcc -std=c99 $SAN -Ddimension=$1 -c nano-vdb.c -o nano-vdb.o &&
+  $BASILISK/qcc -Wall $SAN -disable-dimensions -grid=$2 \
+    test-tree-links.c nano-vdb.o -o t -lm && ./t $3 $4
+}
+
+# the same, and a Laplacian on the GPU: precision dimension grid level periodic
+# tolerance
+laplacian() {
+  local P=; [ $1 = float ] && P=-DSINGLE_PRECISION
+  gcc -std=c99 -O2 $P -Ddimension=$2 -c nano-vdb.c -o nano-vdb.o &&
+  nvcc -arch=sm_86 -O2 $P -Ddimension=$2 -c tree-gpu.cu -o gpu.o &&
+  $BASILISK/qcc -O2 -Wall $P -DTEST_GPU=1 -disable-dimensions -grid=$3 \
+    test-tree-links.c nano-vdb.o gpu.o -o t -L$(dirname $(which nvcc))/../lib64 \
+    -lcudart_static -lstdc++ -ldl -lrt -lpthread -lm && ./t $4 $5 $6
+}
+
 names=()
 run() { # name function arguments
+  [[ $1 == *"$only"* ]] || return
   local dir=$B/${#names[@]}
   names+=("$1"); shift
   mkdir $dir && cp *.h *.c *.cu $dir
@@ -69,12 +90,21 @@ run "tree 2D, periodic all"   tree 2 quadtree 7 3
 run "tree 3D"                 tree 3 octree 6 0
 run "tree 3D, periodic x"     tree 3 octree 6 1
 run "tree 3D, periodic all"   tree 3 octree 6 3
+run "links 2D"                links 2 quadtree 7 0
+run "links 2D, periodic all"  links 2 quadtree 7 3
+run "links 3D"                links 3 octree 6 0
+run "links 3D, periodic x"    links 3 octree 6 1
+run "links 3D, periodic all"  links 3 octree 6 3
 if [ $gpu = 1 ]; then
   run "lookup 3D, GPU"        kernel
   run "tree 3D depth 15, GPU" treegpu 15
+  run "laplacian 2D, GPU"        laplacian double 2 quadtree 9 0 1e-4
+  run "laplacian 3D, GPU"        laplacian double 3 octree 7 3 1e-3
+  run "laplacian 3D, GPU, float" laplacian float  3 octree 7 0 1e-3
 fi
 wait
 
+[ ${#names[@]} = 0 ] && { echo "no test is called '$only'"; exit 1; }
 failed=0
 for n in "${!names[@]}"; do
   if [ "$(cat $B/$n/status 2>/dev/null)" = 0 ]; then

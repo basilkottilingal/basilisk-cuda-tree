@@ -34,6 +34,30 @@ void nvdb_init (NanoVDB * m)
   memset (m, 0, sizeof (NanoVDB));
 }
 
+static void * new_size (void * p, size_t n, size_t size)
+{
+  p = realloc (p, n*size);
+  if (!p)
+    nvdb_error ("out of memory");
+  return p;
+}
+
+/* makes room for cell id in all the fields, with 25% to spare */
+static void grow_fields (NanoVDB * m, int id)
+{
+  if (id < m->maxcell)
+    return;
+  m->maxcell = id + id/4 + 1024;
+  for (int i = 0; i < m->maxscalar; i++)
+    if (m->scalars [i])
+      m->scalars [i] = (Real *) new_size (m->scalars [i], m->maxcell,
+                                          sizeof (Real));
+  for (int i = 0; i < m->maxfield; i++)
+    if (m->fields [i].data)
+      m->fields [i].data = new_size (m->fields [i].data, m->maxcell,
+                                     m->fields [i].size);
+}
+
 void nvdb_insert (NanoVDB * m, int l, NVDB_ARGS, int id)
 {
   int x [dimension] = { NVDB_IDX };
@@ -41,6 +65,7 @@ void nvdb_insert (NanoVDB * m, int l, NVDB_ARGS, int id)
     nvdb_error ("insert: index out of range");
   if (id < 0)
     nvdb_error ("insert: negative id");
+  grow_fields (m, id);
 
   if (!m->top [l]) {
     size_t size = nvdb_top_size (l)*sizeof (int);
@@ -87,6 +112,12 @@ void nvdb_free (NanoVDB * m)
     free (m->top [l]);
   free (m->middle);
   free (m->leaf);
+  for (int i = 0; i < m->maxscalar; i++)
+    free (m->scalars [i]);
+  free (m->scalars);
+  for (int i = 0; i < m->maxfield; i++)
+    free (m->fields [i].data);
+  free (m->fields);
   nvdb_init (m);
 }
 
@@ -98,4 +129,63 @@ size_t nvdb_memory (const NanoVDB * m)
     if (m->top [l])
       n += nvdb_top_size (l);
   return n*sizeof (int);
+}
+
+int nvdb_new_field (NanoVDB * m, size_t size)
+{
+  int i = 0;
+  while (i < m->maxfield && m->fields [i].data) /* reuse removed ones */
+    i++;
+  if (i == m->maxfield) {
+    m->maxfield += 8;
+    m->fields = new_size (m->fields, m->maxfield, sizeof (m->fields [0]));
+    memset (m->fields + i, 0, 8*sizeof (m->fields [0]));
+  }
+  grow_fields (m, 0);
+  m->fields [i].size = size;
+  m->fields [i].data = new_size (NULL, m->maxcell, size);
+  return i;
+}
+
+void * nvdb_get_field (const NanoVDB * m, int i)
+{
+  return i < 0 || i >= m->maxfield ? NULL : m->fields [i].data;
+}
+
+void nvdb_remove_field (NanoVDB * m, int i)
+{
+  if (nvdb_get_field (m, i)) {
+    free (m->fields [i].data);
+    m->fields [i].data = NULL;
+  }
+}
+
+Real * nvdb_new_scalar (NanoVDB * m, int iscalar)
+{
+  if (iscalar < 0)
+    nvdb_error ("new_scalar: negative index");
+  if (iscalar >= m->maxscalar) {
+    int newmax = iscalar + 8;
+    m->scalars = (Real **) new_size (m->scalars, newmax, sizeof (Real *));
+    memset (m->scalars + m->maxscalar, 0,
+            (newmax - m->maxscalar)*sizeof (Real *));
+    m->maxscalar = newmax;
+  }
+  grow_fields (m, 0);
+  if (!m->scalars [iscalar])
+    m->scalars [iscalar] = (Real *) new_size (NULL, m->maxcell, sizeof (Real));
+  return m->scalars [iscalar];
+}
+
+Real * nvdb_get_scalar (const NanoVDB * m, int iscalar)
+{
+  return iscalar < 0 || iscalar >= m->maxscalar ? NULL : m->scalars [iscalar];
+}
+
+void nvdb_remove_scalar (NanoVDB * m, int iscalar)
+{
+  if (nvdb_get_scalar (m, iscalar)) {
+    free (m->scalars [iscalar]);
+    m->scalars [iscalar] = NULL;
+  }
 }

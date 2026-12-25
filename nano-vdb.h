@@ -47,6 +47,18 @@
     int * leaf;                      /* cell ids, NVDB_LEAF_SLOTS a leaf       */
     int nmiddle, nleaf;              /* nodes in use                           */
     int maxmiddle, maxleaf;          /* nodes allocated                        */
+
+    /*
+    .. fields per cell : structure of arrays (SoA), indexed by cell id, so
+    .. without gaps. Scalars and general fields are kept separate as scalar
+    .. indices fall in [0, NSCALAR_MAX) which is determined by basilisk's
+    .. qcc compiler. They all have room for maxcell cells and grow together.
+    */
+    Real ** scalars;                 /* NULL: not allocated                    */
+    int maxscalar;
+    struct { size_t size; void * data; } * fields;
+    int maxfield;
+    int maxcell;
   } NanoVDB;
 
   /* cells per side of level l, ghosts included */
@@ -131,7 +143,17 @@
   void   nvdb_remove (NanoVDB * m, int l, NVDB_ARGS); /* keeps its nodes     */
   void   nvdb_clear  (NanoVDB * m);  /* forget all cells, keep the memory    */
   void   nvdb_free   (NanoVDB * m);
-  size_t nvdb_memory (const NanoVDB * m);             /* bytes in use        */
+  size_t nvdb_memory (const NanoVDB * m); /* bytes in use, without the fields */
+
+  /* Fields and scalars. Addresses change when nvdb_insert() needs more room:
+     get them again after changing the mesh. The new() functions don't set the
+     values. nvdb_new_scalar() returns the existing array if there is one. */
+  int    nvdb_new_field     (NanoVDB * m, size_t size);  /* size of an element */
+  void * nvdb_get_field     (const NanoVDB * m, int i);  /* or NULL            */
+  void   nvdb_remove_field  (NanoVDB * m, int i);
+  Real * nvdb_new_scalar    (NanoVDB * m, int iscalar);
+  Real * nvdb_get_scalar    (const NanoVDB * m, int iscalar);  /* or NULL      */
+  void   nvdb_remove_scalar (NanoVDB * m, int iscalar);
 
   #ifdef __cplusplus
   }

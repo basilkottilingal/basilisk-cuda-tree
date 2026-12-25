@@ -1,6 +1,12 @@
 #ifndef _GRID_COMMON_H_
 #define _GRID_COMMON_H_
 
+  #ifdef SINGLE_PRECISION
+  #  define Real float
+  #else
+  #  define Real double
+  #endif 
+
   #ifdef _MPI
   #  error "gpu tree + MPI not available"
   #endif

@@ -93,6 +93,29 @@ int main() {
     CHECK (nvdb_get (&m, l, BAD (nvdb_width (l) - 1)), 100 + l);
     CHECK (nvdb_get (&m, l, BAD (1)), NVDB_NONE);
   }
+
+  nvdb_free (&m);                                      /* fields and scalars */
+  CHECK (nvdb_get_scalar (&m, 3) == NULL, 1);
+  CHECK (nvdb_get_field (&m, 0) == NULL, 1);
+  nvdb_new_scalar (&m, 20)[0] = 7.;
+  int f = nvdb_new_field (&m, sizeof (char)), g = nvdb_new_field (&m, 3*sizeof (int));
+  ((char *) nvdb_get_field (&m, f))[0] = 'a';
+  ((int *) nvdb_get_field (&m, g))[2] = 9;
+  for (int id = 0; id < 100000; id += 777)             /* they must grow */
+    nvdb_insert (&m, 5, BAD (id % 36), id);
+  CHECK (m.maxcell > 99456, 1);
+  CHECK (nvdb_get_scalar (&m, 20)[0] == 7., 1);        /* and keep values */
+  CHECK (((char *) nvdb_get_field (&m, f))[0], 'a');
+  CHECK (((int *) nvdb_get_field (&m, g))[2], 9);
+  nvdb_get_scalar (&m, 20)[m.maxcell - 1] = 1.;        /* for the sanitizer */
+  ((int *) nvdb_get_field (&m, g))[3*m.maxcell - 1] = 1;
+  CHECK (nvdb_new_scalar (&m, 20) == nvdb_get_scalar (&m, 20), 1);
+  nvdb_remove_scalar (&m, 20);
+  CHECK (nvdb_get_scalar (&m, 20) == NULL, 1);
+  nvdb_remove_field (&m, f);
+  CHECK (nvdb_get_field (&m, f) == NULL, 1);
+  CHECK (nvdb_new_field (&m, 8), f);                   /* reused */
+
   for (int l = 0; l <= LMAX; l++) free (ref [l]);
   nvdb_free (&m);
   printf ("%dD: %ld checks, %ld failures\n", dimension, checks, failures);

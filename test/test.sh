@@ -1,11 +1,12 @@
 #!/bin/bash
-# Builds and runs all the tests, in parallel. Everything is built in a
-# temporary folder, with a copy of ../ and of this folder: nothing is written
+# Builds and runs all the tests: several at once on the CPU, then one at a time
+# for those which use the graphics card. Everything is built in a temporary folder, with a copy of ../ and of this folder: nothing is written
 # here or in src/.
 #
-# usage: ./test.sh [-v] [nogpu] [name]
+# usage: ./test.sh [-v] [gpu|nogpu] [name]
 #   -v      show the output of all the tests, not only of those which fail
-#   nogpu   skip the tests which need a graphics card
+#   gpu     only run the tests which need a graphics card
+#   nogpu   skip them
 #   name    only run the tests whose name contains this, e.g. links
 
 cd "$(dirname "$0")" || exit 1
@@ -15,12 +16,13 @@ SAN="-g -O1 -fsanitize=address,undefined"
 B=$(mktemp -d) || exit 1
 trap 'rm -rf "$B"' EXIT
 
-verbose=0 gpu=1 only=
+verbose=0 cpu=1 gpu=1 only=
 for arg in "$@"; do
   case $arg in
     -v)    verbose=1 ;;
+    gpu)   cpu=0 ;;
     nogpu) gpu=0 ;;
-    -*)    sed -n '2,10s/^# \?//p' "$0"; exit 1 ;;
+    -*)    sed -n '2,12s/^# \?//p' "${0##*/}"; exit 1 ;;
     *)     only=$arg ;;
   esac
 done
@@ -31,6 +33,12 @@ done
 lookup() {
   gcc -std=c99 -Wall -Wextra $SAN -Ddimension=$1 \
     test-nano-vdb.c nano-vdb.c -o t && ./t
+}
+
+# the pool of families, and leaks: dimension
+families() {
+  gcc -std=c99 -Wall -Wextra $SAN -Ddimension=$1 \
+    test-family-pool.c family-pool.c -o t && ASAN_OPTIONS=detect_leaks=1 ./t
 }
 
 # the cell ids against Basilisk's tree: dimension grid level periodic
@@ -95,18 +103,30 @@ poisson() {
     -lcudart_static -lstdc++ -ldl -lrt -lpthread -lm && ./t $4 $5
 }
 
+# How many tests at once: half of the cores, and 1 GB of free memory for each.
+# When memory runs out, the graphics driver can hang until the next restart.
+cores=$(($(nproc)/2))
+free=$(awk '/^MemAvailable/ {print int ($2/1000000)}' /proc/meminfo)
+jobs=$((cores < free ? cores : free))
+[ $jobs -ge 1 ] || jobs=1
+
 names=()
 run() { # name function arguments
   [[ $1 == *"$only"* ]] || return
   local dir=$B/${#names[@]}
   names+=("$1"); shift
+  while [ $(jobs -rp | wc -l) -ge $jobs ]; do wait -n; done
   mkdir $dir && cp ../*.h ../*.c ../*.cu ../*.cuh *.c *.cu $dir
   ( cd $dir; "$@" > log 2>&1; echo $? > status ) &
 }
 
+if [ $cpu = 1 ]; then
 run "lookup 1D"               lookup 1
 run "lookup 2D"               lookup 2
 run "lookup 3D"               lookup 3
+run "families 1D"             families 1
+run "families 2D"             families 2
+run "families 3D"             families 3
 run "tree 2D"                 tree 2 quadtree 7 0
 run "tree 2D, periodic x"     tree 2 quadtree 7 1
 run "tree 2D, periodic all"   tree 2 quadtree 7 3
@@ -118,7 +138,10 @@ run "links 2D, periodic all"  links 2 quadtree 7 3
 run "links 3D"                links 3 octree 6 0
 run "links 3D, periodic x"    links 3 octree 6 1
 run "links 3D, periodic all"  links 3 octree 6 3
+fi
 if [ $gpu = 1 ]; then
+  wait
+  jobs=1   # never two programs on the card
   run "lookup 3D, GPU"        kernel
   run "tree 3D depth 15, GPU" treegpu 15
   run "laplacian 2D, GPU"        laplacian double 2 quadtree 9 0 1e-4

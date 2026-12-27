@@ -1,10 +1,11 @@
-#ifndef _TREE_
-#define _TREE_
+#ifndef _TREE_H_
+#define _TREE_H_
 
   #include "grid-common.h"
   #include "nano-vdb.h"
   #include "tree-links.h"           /* TreeLinks, TREENodeFlags */
 
+  #define TREE
   #define BALANCE_2_1      1
 
   #define TREE_NCHILDREN   (1 << dimension)
@@ -42,8 +43,8 @@
   #endif
 
   #define tree_has_children(n)                                    \
-    (((n)->flags & BAMR_NODE_HAS_CHILDREN) &&                     \
-    !((n)->flags & BAMR_NODE_IS_PRUNED))
+    (((n)->flags & TREE_NODE_HAS_CHILDREN) &&                     \
+    !((n)->flags & TREE_NODE_IS_PRUNED))
 
   /* fixme : may reuse the morton_curve() for other uses.
   .. In basilisk you can use macro2*/  

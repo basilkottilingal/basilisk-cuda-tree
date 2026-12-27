@@ -65,6 +65,14 @@
 
   #define TREE_NCHILDREN   (1 << dimension)
 
+  /* Loops of the CPU which can use several threads, with gcc -fopenmp */
+  #ifdef _OPENMP
+  #  define OMP_LOOP _Pragma ("omp parallel for schedule(dynamic,1)")
+  #else
+  #  define OMP_LOOP
+  #endif
+
+
   #if dimension == 1
   #  define TREE_NGROUPS   3     /* 3^dimension */
   #  define TREE_DARGS     int dx

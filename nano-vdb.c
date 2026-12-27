@@ -98,6 +98,22 @@ void nvdb_remove (NanoVDB * m, int l, NVDB_ARGS)
   m->leaf [(size_t) n*NVDB_LEAF_SLOTS + nvdb_leaf_slot (x)] = NVDB_NONE;
 }
 
+void nvdb_renumber (NanoVDB * m, int nroot, int n, const int * to)
+{
+  const int run = 1024;                       /* leaves at once by a thread */
+  OMP_LOOP
+  for (int l = 0; l < m->nleaf; l += run) {
+    size_t s = (size_t) l*NVDB_LEAF_SLOTS;
+    size_t end = (size_t) (m->nleaf - l < run ? m->nleaf : l + run)*
+      NVDB_LEAF_SLOTS;
+    for (; s < end; s++) {
+      int i = m->leaf [s] - nroot;
+      if (i >= 0)
+        m->leaf [s] = nroot + to [i/n]*n + i % n;
+    }
+  }
+}
+
 void nvdb_clear (NanoVDB * m)
 {
   for (int l = 0; l <= TREE_MAX_DEPTH; l++)

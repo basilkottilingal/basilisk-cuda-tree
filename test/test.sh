@@ -129,6 +129,18 @@ poisson() {
     -lcudart_static -lstdc++ -ldl -lrt -lpthread -lm && ./t $4 $5
 }
 
+# adapt_wavelet() on the GPU against Basilisk's: dimension grid level periodic
+# rounds. The pool starts small, so that the arrays grow
+adapt() {
+  local P="-DFAMILY_POOL_MIN=16 -Ddimension=$1"
+  gcc -std=c99 -O2 -fopenmp $P -c nano-vdb.c family-pool.c tree.c our-tree.c &&
+  nvcc -arch=sm_86 -O2 $P -c test-adapt.cu -o gpu.o &&
+  $BASILISK/qcc -O2 -Wall -disable-dimensions -grid=$2 test-adapt.c \
+    nano-vdb.o family-pool.o tree.o our-tree.o gpu.o -o t \
+    -L$(dirname $(which nvcc))/../lib64 -lgomp \
+    -lcudart_static -lstdc++ -ldl -lrt -lpthread -lm && ./t $3 $4 $5
+}
+
 # How many tests at once: half of the cores, and 1 GB of free memory for each.
 # When memory runs out, the graphics driver can hang until the next restart.
 cores=$(($(nproc)/2))
@@ -176,6 +188,10 @@ if [ $gpu = 1 ]; then
   run "own tree 2D, GPU"         owntreegpu 2 quadtree 7 0 90
   run "own tree 3D, GPU"         owntreegpu 3 octree 6 0 30
   run "own tree 3D, GPU, periodic" owntreegpu 3 octree 6 3 30
+  run "adapt 2D"                 adapt 2 quadtree 8 0 20
+  run "adapt 2D, periodic all"   adapt 2 quadtree 8 3 20
+  run "adapt 3D"                 adapt 3 octree 6 0 12
+  run "adapt 3D, periodic all"   adapt 3 octree 6 3 12
   run "laplacian 2D, GPU"        laplacian double 2 quadtree 9 0 1e-4
   run "laplacian 3D, GPU"        laplacian double 3 octree 7 3 1e-3
   run "laplacian 3D, GPU, float" laplacian float  3 octree 7 0 1e-3

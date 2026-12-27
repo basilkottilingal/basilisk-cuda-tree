@@ -69,6 +69,12 @@
      full, to double it. All the arrays grow, and keep their values. */
   void family_reserve (FamilyPool * p, int max);
 
+  /* Gives new numbers to all the families, without holes: family order [f]
+     becomes family f, for 0 <= f < family_used(). The values of all the arrays
+     move with them. The ids which are stored in the arrays are not changed:
+     this is for the caller. There must be no change since family_commit(). */
+  void family_renumber (FamilyPool * p, const int * order);
+
   int  family_first   (const FamilyPool * p, int family); /* id of child 0 */
   int  family_used    (const FamilyPool * p); /* given and not freed */
   int  family_end     (const FamilyPool * p); /* all are below this one */

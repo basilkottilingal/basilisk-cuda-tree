@@ -141,6 +141,9 @@
   void   nvdb_init   (NanoVDB * m);
   void   nvdb_insert (NanoVDB * m, int l, NVDB_ARGS, int id); /* or replace  */
   void   nvdb_remove (NanoVDB * m, int l, NVDB_ARGS); /* keeps its nodes     */
+  /* id becomes nroot + to [f]*n + c, where id = nroot + f*n + c. The ids below
+     nroot stay */
+  void   nvdb_renumber (NanoVDB * m, int nroot, int n, const int * to);
   void   nvdb_clear  (NanoVDB * m);  /* forget all cells, keep the memory    */
   void   nvdb_free   (NanoVDB * m);
   size_t nvdb_memory (const NanoVDB * m); /* bytes in use, without the fields */

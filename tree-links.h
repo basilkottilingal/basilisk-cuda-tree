@@ -121,6 +121,50 @@
     return first < 0 ? -1 : first + sibling;
   }
 
+  /* The cell at offset o from cell id, only along the axes which are in `axes`:
+       bit d for axis d */
+  NVDB_FN int tree_offset (const TreeLinks * h, int id, const int * o, int axes)
+  {
+  #define TREE_O(d) (axes & (1 << (d)) ? o [d] : 0)
+  #if dimension == 1
+    return tree_neighbor (h, id, TREE_O (0));
+  #elif dimension == 2
+    return tree_neighbor (h, id, TREE_O (0), TREE_O (1));
+  #else
+    return tree_neighbor (h, id, TREE_O (0), TREE_O (1), TREE_O (2));
+  #endif
+  #undef TREE_O
+  }
+
+  /* The cell inside the domain which gives its value to the ghost cell id, and
+     the sides crossed, or -1 if it is too far. As in box_boundary_level() of
+     Basilisk, but without mask(). */
+  NVDB_FN int tree_mirror (const TreeLinks * h, int id, uint8_t * side)
+  {
+    int o [dimension], axes = 0, distance = 0, n = 1 << h->level [id];
+    *side = 0;
+    for (int d = 0; d < dimension; d++) {
+      int i = h->x [d][id] - GHOSTS, out = 0;
+      o [d] = 0;
+      if (i < 0)
+        out = - i, o [d] = 1, *side |= 1 << (2*d + 1);           /* left  */
+      else if (i >= n)
+        out = i - n + 1, o [d] = - 1, *side |= 1 << 2*d;         /* right */
+      if (out)
+        axes |= 1 << d;
+      if (out > distance)
+        distance = out;
+    }
+    if (distance > BGHOSTS)
+      return -1;
+    for (int d = 0; d < dimension; d++)
+      o [d] *= distance;
+    int source = tree_offset (h, id, o, axes);
+    if (source < 0 || (h->flags [source] & TREE_NODE_IS_BOUNDARY))
+      return -1;
+    return source;
+  }
+
   /**
   ## Boundary conditions
 

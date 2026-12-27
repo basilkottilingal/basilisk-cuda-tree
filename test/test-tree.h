@@ -6,6 +6,8 @@ The two trees cannot be included in the same file. */
 #include "tree-links.h"
 
 void *            our_new     (int level, int periodic);
+/* the same mesh as in links made by tree-fields.h */
+void *            our_like    (const TreeLinks * h, int periodic);
 void              our_free    (void * t);
 const TreeLinks * our_links   (const void * t);
 const uint8_t *   our_nrefined (const void * t);
@@ -17,6 +19,7 @@ void              our_update  (void * t);
 void              our_relist  (void * t); /* even if nothing has changed */
 void              our_commit  (void * t);
 long              our_check   (const void * t);
+void              our_order   (void * t);   /* tree_renumber() */
 int               our_scalar  (void * t);
 Real *            our_data    (const void * t, int s);
 void              our_boundary (void * t, int s, const TreeBC * bc, double L0);

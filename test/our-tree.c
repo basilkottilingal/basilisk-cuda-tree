@@ -4,6 +4,20 @@
 #include "test-tree.h"
 
 void * our_new (int level, int periodic) { return tree_new (level, periodic); }
+void * our_like (const TreeLinks * h, int periodic)
+{
+  Tree * t = tree_new (0, periodic);
+  for (int i = 0; i < h->nactive; i++) {      /* by level */
+    int id = h->active [i], x [dimension];
+    for (int d = 0; d < dimension; d++)
+      x [d] = h->x [d][id];
+    if (tree_is_refined (h->flags [id]))
+      tree_refine (t, our_get (t, h->level [id], x));
+  }
+  tree_update (t);
+  tree_commit (t);
+  return t;
+}
 void our_free (void * t) { tree_free (t); }
 const TreeLinks * our_links (const void * t) { return &((Tree *) t)->links; }
 const uint8_t * our_nrefined (const void * t) { return ((Tree *) t)->nrefined; }
@@ -29,6 +43,7 @@ int our_next (const void * t, int id)
 void our_update (void * t) { tree_update (t); }
 void our_relist (void * t) { ((Tree *) t)->dirty = 1; tree_update (t); }
 void our_commit (void * t) { tree_commit (t); }
+void our_order (void * t) { tree_renumber ((Tree *) t, NULL); }
 long our_check (const void * t) { return tree_errors (t); }
 int our_scalar (void * t) { return tree_scalar_new (t); }
 Real * our_data (const void * t, int s) { return ((Tree *) t)->data [s]; }

@@ -164,6 +164,47 @@ void family_commit (FamilyPool * p)
   p->word = 0;
 }
 
+void family_renumber (FamilyPool * p, const int * order)
+{
+  if (family_added (p, NULL) || family_removed (p, NULL))
+    fail ("renumbering before family_commit()");
+  /* each family once: a value would be lost otherwise */
+  for (int f = 0; f < p->used; f++) {
+    int g = order [f];
+    if (!family_is_used (p, g) || p->added [WORD (g)] & BIT (g))
+      fail ("this is not an order of the families in use");
+    p->added [WORD (g)] |= BIT (g);
+  }
+  OMP_LOOP
+  for (int i = 0; i < p->narrays; i++) {
+    Attached * a = p->arrays + i;
+    size_t head = a->cells ? p->nroot*a->size : 0;
+    size_t size = a->cells ? a->size << dimension : a->size;
+    char * old = (char *) get (a);
+    char * new = (char *) grow (NULL, length (p, a), a->size);
+    memcpy (new, old, head);
+    /* a constant size is much faster to copy */
+#define MOVE(n) for (int f = 0; f < p->used; f++)                       \
+      memcpy (new + head + f*(size_t) (n), old + head + order [f]*(size_t) (n), n)
+    switch (size) {
+    case 1:  MOVE (1);  break;
+    case 4:  MOVE (4);  break;
+    case 8:  MOVE (8);  break;
+    case 32: MOVE (32); break;
+    case 64: MOVE (64); break;
+    default: MOVE (size);
+    }
+#undef MOVE
+    free (old);
+    set (a, new);
+  }
+  p->end = p->used;
+  p->nfree = 0, p->word = 0;
+  size_t bytes = WORDS (p->max)*sizeof (uint64_t);
+  memset (p->free, 0, bytes);
+  memset (p->added, 0, bytes);
+}
+
 /* The families of set a which are not in b */
 static int difference (const FamilyPool * p, const uint64_t * a,
                        const uint64_t * b, int * list)

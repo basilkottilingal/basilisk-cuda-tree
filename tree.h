@@ -56,6 +56,7 @@
                                         one (included) are refined. A cell has
                                         children if and only if this is > 0  */
     uint8_t * stale;                 /* per family: links.nbr must be updated */
+    uint8_t * changed;               /* per family: see tree_changes()       */
     int nroot;                       /* cells of level 0, with ghost cells   */
     int root;                        /* the one inside the domain            */
     int periodic;                    /* bit d is set: periodic along axis d  */
@@ -134,7 +135,7 @@
 
   /* the neighbour in direction dir: 0 <= dir < TREE_NGROUPS, the last axis is
      the fastest one, and TREE_NGROUPS/2 is the cell itself */
-  static inline int tree_neighbor_dir (const TreeLinks * h, int id, int dir)
+  NVDB_FN int tree_neighbor_dir (const TreeLinks * h, int id, int dir)
   {
     #if dimension == 1
     return tree_neighbor (h, id, dir - 1);
@@ -172,8 +173,38 @@
 
   /* The ids which were freed can be given again. To be called when nobody
      uses the old mesh any more, for example once the card has the new one.
-     family_added() and family_removed() give the changes until then. */
+     tree_changes() gives the changes until then. */
   void   tree_commit  (Tree * t);
+
+  /* What the card needs to follow the changes of the mesh since the last
+     tree_commit(): all the families which are new, removed, or whose flags are
+     different. The rest can be found from this.
+
+     In the list, start [0] to start [1] - 1 are the families removed, and
+     start [l] to start [l + 1] - 1 those of level l. start has TREE_MAX_DEPTH
+     + 2 values. Returns the number of families. list and start can be NULL */
+  typedef struct {
+    int family;
+    int parent;                      /* id, or -1: the family is removed */
+    uint8_t flags [TREE_NCHILDREN];
+  } TreeChange;
+
+  int    tree_changes (const Tree * t, TreeChange * list, int * start);
+
+  /**
+  Adapting mixes the ids: new families take the place of old ones, anywhere.
+  Neighbours are then far apart in memory, which is slow for large meshes.
+
+  tree_order() gives the best order: by level, then along a z-order curve
+  within each level. Family order [f] should have the number f. Returns the
+  number of families. tree_renumber() gives them these numbers, without holes,
+  and moves the scalars of the tree. order can be NULL: it then calls
+  tree_order(). All the ids change, except those of level 0.
+
+  Call tree_commit() before, and tree_update() after. If the mesh is also on the
+  card, use gpu_renumber() instead (renumber.cuh). */
+  int    tree_order    (const Tree * t, int * order);
+  void   tree_renumber (Tree * t, const int * order);
 
   /* Checks the whole tree, after tree_update(). Returns the number of errors.
      Slow: for tests */

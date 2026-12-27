@@ -26,7 +26,7 @@ THREADS=${THREADS:-$cores}
 
 B=$(mktemp -d) || exit 1
 trap 'rm -rf "$B"' EXIT
-for p in float double cpu; do
+for p in float double cpu adapt; do
   mkdir $B/$p && cp ../*.h ../*.c ../*.cu ../*.cuh *.c *.h *.cu $B/$p || exit 1
 done
 
@@ -42,6 +42,15 @@ gpu() { # float or double
     tree-gpu.o test-heat.o bench.o \
     -o bench $CUDALIB -lm
 }
+# adapt_wavelet() on a moving front: Basilisk's, with threads, is in the same
+# program
+adapt() {
+  cd $B/adapt &&
+  gcc -std=c99 -O2 -fopenmp -Ddimension=3 -c nano-vdb.c family-pool.c tree.c our-tree.c &&
+  nvcc -arch=sm_86 -O2 -Ddimension=3 -c test-adapt.cu -o gpu.o &&
+  $QCC -fopenmp bench-adapt.c nano-vdb.o family-pool.o tree.o our-tree.o gpu.o \
+    -o bench $CUDALIB -lm
+}
 cpu() {
   cd $B/cpu &&
   gcc -std=c99 -O2 -Ddimension=3 -c nano-vdb.c -o nano-vdb.o &&
@@ -50,6 +59,7 @@ cpu() {
 }
 ( gpu float  > $B/float.log  2>&1 || touch $B/failed ) &
 ( gpu double > $B/double.log 2>&1 || touch $B/failed ) &
+( adapt      > $B/adapt.log  2>&1 || touch $B/failed ) &
 ( cpu        > $B/cpu.log    2>&1 || touch $B/failed ) &
 wait
 [ -e $B/failed ] && { cat $B/*.log; echo "bench.sh: it does not compile"; exit 1; }
@@ -78,6 +88,11 @@ results() {
         'BEGIN { printf "%-12s %10.4f %10.4f %10.3f %10.3f   %-12.2f  %.1f\n",
                  n, f, d, m, s, d/f, m/d }'
     done
+  done
+  for l in "${levels[@]}"; do
+    printf '\nadapt_wavelet, moving front, level %d, double, CPU x%d (ms)\n' \
+      $l $THREADS
+    OMP_NUM_THREADS=$THREADS $B/adapt/bench $l || return 1
   done
   printf '\narithmetic only: float %d, double %d Gflop/s\n\n' ${f[-1]} ${d[-1]}
 }

@@ -2,9 +2,18 @@
 #include <stdlib.h>
 #include <string.h>
 #include <limits.h>
+#include <stdint.h>
 #include "family-pool.h"
 
-enum { FREE, USED, PENDING };
+/**
+Sets of families are arrays of bits: family f is bit f % 64 of word f/64. So
+the search for a free family skips 64 of them at a time, and it goes through
+the words only once between two calls to family_commit(), as no family becomes
+free in the meantime. */
+
+#define WORD(f)   ((f) >> 6)
+#define BIT(f)    ((uint64_t) 1 << ((f) & 63))
+#define WORDS(n)  (((size_t) (n) + 63)/64)
 
 typedef struct {
   void * address;       /* of the variable which holds the array */
@@ -15,11 +24,11 @@ typedef struct {
 struct _FamilyPool {
   int nroot;
   int end, max;         /* families given at least once, allocated */
-  int used;
-  int * next;           /* list of the free and pending families */
-  unsigned char * state;
-  int free, pending;    /* first of each list, or -1 */
-  int last;             /* last of the pending ones */
+  int used, nfree;
+  uint64_t * free;      /* can be given */
+  uint64_t * pending;   /* freed since the last commit: cannot be given yet */
+  uint64_t * added;     /* given since the last commit */
+  size_t word;          /* there is no free family in the words before */
   Attached * arrays;
   int narrays, maxarrays;
 };
@@ -38,6 +47,13 @@ static void * grow (void * a, size_t n, size_t size)
   a = realloc (a, n > 0 ? n : 1);
   if (!a)
     fail ("out of memory");
+  return a;
+}
+
+static uint64_t * grow_bits (uint64_t * a, size_t old, size_t n)
+{
+  a = (uint64_t *) grow (a, n, sizeof (uint64_t));
+  memset (a + old, 0, (n - old)*sizeof (uint64_t));
   return a;
 }
 
@@ -71,9 +87,11 @@ void family_reserve (FamilyPool * p, int max)
     return;
   if (max > limit (p))
     fail ("too many cells for an int id");
+  size_t old = WORDS (p->max), n = WORDS (max);
+  p->free = grow_bits (p->free, old, n);
+  p->pending = grow_bits (p->pending, old, n);
+  p->added = grow_bits (p->added, old, n);
   p->max = max;
-  p->next = (int *) grow (p->next, max, sizeof (int));
-  p->state = (unsigned char *) grow (p->state, max, 1);
   for (int i = 0; i < p->narrays; i++) {
     Attached * a = p->arrays + i;
     set (a, grow (get (a), length (p, a), a->size));
@@ -88,7 +106,6 @@ FamilyPool * family_pool_new (int nroot, int max)
   if (!p)
     fail ("out of memory");
   p->nroot = nroot;
-  p->free = p->pending = p->last = -1;
   family_reserve (p, max ? max : FAMILY_POOL_MIN);
   return p;
 }
@@ -100,16 +117,22 @@ void family_pool_destroy (FamilyPool * p)
   while (p->narrays)
     family_detach_array (p, p->arrays [p->narrays - 1].address);
   free (p->arrays);
-  free (p->next);
-  free (p->state);
+  free (p->free);
+  free (p->pending);
+  free (p->added);
   free (p);
 }
 
 int family_alloc (FamilyPool * p)
 {
-  int f = p->free;
-  if (f >= 0)
-    p->free = p->next [f];
+  int f;
+  if (p->nfree > 0) {
+    while (!p->free [p->word])
+      p->word++;
+    f = 64*p->word + __builtin_ctzll (p->free [p->word]);
+    p->free [p->word] &= ~BIT (f);
+    p->nfree--;
+  }
   else {
     if (p->end == p->max) {
       if (p->max == limit (p))
@@ -118,7 +141,7 @@ int family_alloc (FamilyPool * p)
     }
     f = p->end++;
   }
-  p->state [f] = USED;
+  p->added [WORD (f)] |= BIT (f);
   p->used++;
   return f;
 }
@@ -127,23 +150,44 @@ void family_free (FamilyPool * p, int family)
 {
   if (!family_is_used (p, family))
     fail ("freeing a family which is not in use");
-  p->state [family] = PENDING;
-  p->next [family] = p->pending;
-  if (p->pending < 0)
-    p->last = family;
-  p->pending = family;
+  p->pending [WORD (family)] |= BIT (family);
   p->used--;
 }
 
 void family_commit (FamilyPool * p)
 {
-  if (p->pending < 0)
-    return;
-  for (int f = p->pending; f >= 0; f = p->next [f])
-    p->state [f] = FREE;
-  p->next [p->last] = p->free;
-  p->free = p->pending;
-  p->pending = p->last = -1;
+  for (size_t w = 0; w < WORDS (p->end); w++) {
+    p->free [w] |= p->pending [w];
+    p->pending [w] = p->added [w] = 0;
+  }
+  p->nfree = p->end - p->used;
+  p->word = 0;
+}
+
+/* The families of set a which are not in b */
+static int difference (const FamilyPool * p, const uint64_t * a,
+                       const uint64_t * b, int * list)
+{
+  int n = 0;
+  for (size_t w = 0; w < WORDS (p->end); w++) {
+    uint64_t bits = a [w] & ~b [w];
+    if (!list)
+      n += __builtin_popcountll (bits);
+    else
+      for (; bits; bits &= bits - 1)     /* removes the lowest bit */
+        list [n++] = 64*w + __builtin_ctzll (bits);
+  }
+  return n;
+}
+
+int family_added (const FamilyPool * p, int * list)
+{
+  return difference (p, p->added, p->pending, list);
+}
+
+int family_removed (const FamilyPool * p, int * list)
+{
+  return difference (p, p->pending, p->added, list);
 }
 
 void family_attach_array (FamilyPool * p, void * address, size_t size,
@@ -199,5 +243,6 @@ int family_ids (const FamilyPool * p)
 
 int family_is_used (const FamilyPool * p, int family)
 {
-  return family >= 0 && family < p->end && p->state [family] == USED;
+  return family >= 0 && family < p->end &&
+    !((p->free [WORD (family)] | p->pending [WORD (family)]) & BIT (family));
 }

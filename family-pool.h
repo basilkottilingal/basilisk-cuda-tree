@@ -31,7 +31,7 @@
   Not thread safe. */
 
   #include <stddef.h>
-  #include "grid-common.h"
+  #include "tree-cuda-common.h"
 
   /* number of families of a new pool, if not given */
   #ifndef FAMILY_POOL_MIN
@@ -47,11 +47,22 @@
   FamilyPool * family_pool_new     (int nroot, int max); /* 0: the default */
   void         family_pool_destroy (FamilyPool * p);     /* and the arrays */
 
+  /* The lowest free family, or a new one at the end if there is none. */
   int  family_alloc   (FamilyPool * p);
 
   /* A family which is freed is not given again before family_commit(), so
      that the lists and the card can use the old mesh until then. */
   void family_free    (FamilyPool * p, int family);
+
+  /* What changed since the last family_commit(), in increasing order: the
+     families which are new, and those which are gone. A family which came and
+     went in between is in neither. They return the number of families; list
+     can be NULL, to get only this number. */
+  int  family_added   (const FamilyPool * p, int * list);
+  int  family_removed (const FamilyPool * p, int * list);
+
+  /* The changes are done: the families which were freed can be given again,
+     and the two lists above are empty. */
   void family_commit  (FamilyPool * p);
 
   /* Room for at least max families. family_alloc() calls it when the pool is

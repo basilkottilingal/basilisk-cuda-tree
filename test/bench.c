@@ -7,22 +7,40 @@ Compiled with -DBENCH_GPU=1 for the GPU. Prints the number of leaves and of
 cells, the times in ms of each operation in the order of `names`, and for the
 GPU its arithmetic speed in Gflop/s.
 
+The last ones are for the mesh. They run on one core of the CPU in all the
+programs: with our tree (tree.c) in those for the GPU, and with Basilisk's tree
+in the others.
+
+* remesh: refines some of the leaves, then coarsens them again,
+* lists: rebuilds the lists of cells, when the mesh has not changed,
+* remesh+lists: both. This is more than their sum for our tree, which also
+  updates the links of the cells which have changed,
+* links-upload: copies all the links and lists to the card (0 for the CPU).
+
 To add an operation: a name, and a case in both run() functions. */
 
 #define GAUSS_SEIDEL 1 // the same relaxation as on the GPU
 #include "poisson.h"
 #include "utils.h"
 #include "tree-fields.h"
+#include "test-tree.h"
 
 static const char * names[] = {"boundary", "laplacian", "heat-step",
 			       "gradient", "matching", "divergence",
-			       "flux-step", "poisson"};
+			       "flux-step", "poisson",
+			       "remesh", "lists", "remesh+lists",
+			       "links-upload"};
 #define NOP ((int) (sizeof (names)/sizeof (names[0])))
 
 scalar T[], lap[], sol[], rhs[]; // sol, rhs: solution and r.h.s. for poisson
 const double tolerance = 1e-2;
 face vector g[];
 double dt;
+
+/* the leaves to refine: their indices in Basilisk's tree, their ids in ours */
+typedef struct { int level, x[dimension], id; } Pick;
+static Pick * picks = NULL;
+static int npick = 0;
 
 #if BENCH_GPU
 void gpu_heat_step (const TreeLinks * d, Real * T, Real * lap,
@@ -36,6 +54,8 @@ static TreeBC bc[6], bcsol[6];
 static Real * dT, * dlap;
 static FaceField dg;
 static Real * dsol, * dzero, * drhs;
+static void * our; // our tree, with the same mesh
+static TreeLinks dour = {0};
 
 static void run (int op)
 {
@@ -51,6 +71,16 @@ static void run (int op)
     gpu_field_copy (dsol, dzero, d.n);
     gpu_poisson (&d, dsol, drhs, bcsol, 0., tolerance, 4, L0);
     break;
+  case 8:
+    for (int i = 0; i < npick; i++)
+      our_refine (our, picks[i].id);
+    for (int i = 0; i < npick; i++)
+      our_coarsen (our, picks[i].id);
+    our_commit (our);
+    break;
+  case 9: our_relist (our); break;
+  case 10: run (8), run (9); break;
+  case 11: gpu_links_upload (&dour, our_links (our)); break;
   }
 }
 #else // CPU
@@ -90,6 +120,14 @@ static void divergence()
   }
 }
 
+static Point pick_point (int i)
+{
+  Point point = {0};
+  point.level = picks[i].level;
+  point.i = picks[i].x[0], point.j = picks[i].x[1], point.k = picks[i].x[2];
+  return point;
+}
+
 static void run (int op)
 {
   switch (op) {
@@ -114,6 +152,14 @@ static void run (int op)
       sol[] = 0.;
     poisson (sol, rhs, tolerance = tolerance);
     break;
+  case 8:
+    for (int i = 0; i < npick; i++)
+      refine_cell (pick_point (i), {T}, 0, NULL);
+    for (int i = 0; i < npick; i++)
+      coarsen_cell (pick_point (i), {T});
+    break;
+  case 9: update_cache_f(); break;
+  case 10: run (8), run (9); break;
   }
 }
 
@@ -159,7 +205,28 @@ int main (int argc, char * argv[])
   TreeLinks h = {0};
   tree_ids_update (&t);
   tree_links_update (&h, &t);
+  picks = (Pick *) malloc (h.nleaves*sizeof (Pick));
+  for (int e = h.leafstart[maxlevel - 1]; e < h.leafstart[maxlevel]; e += 8) {
+    Pick * c = &picks[npick++];
+    c->level = maxlevel - 1;
+    for (int a = 0; a < dimension; a++)
+      c->x[a] = h.x[a][h.leaves[e]];
+  }
 #if BENCH_GPU
+  our = our_new (0, 0);
+  int s = our_scalar (our);
+  our_data (our, s)[our_next (our, -1)] = 0.;
+  for (int i = 0; i < h.nactive; i++) { // by level
+    int id = h.active[i], x[dimension];
+    for (int a = 0; a < dimension; a++)
+      x[a] = h.x[a][id];
+    if (tree_is_refined (h.flags[id]))
+      our_refine (our, our_get (our, h.level[id], x));
+  }
+  our_update (our), our_commit (our);
+  assert (our_links (our)->nleaves == h.nleaves);
+  for (int i = 0; i < npick; i++)
+    picks[i].id = our_get (our, picks[i].level, picks[i].x);
   for (int b = 0; b < 6; b++)
     bc[b] = tree_neumann (0.), bcsol[b] = tree_dirichlet (0.);
   gpu_links_upload (&d, &h);
@@ -175,7 +242,7 @@ int main (int argc, char * argv[])
   for (int op = 0; op < NOP; op++) {
     double best = seconds (op, 1); // the first one also loads the kernel
     if (best < 1.) { // slower ones are timed only once
-      int n = 0.05/seconds (op, 1);
+      int n = 0.05/max (seconds (op, 1), 1e-6);
       n = max (1, min (n, 1000));
       for (int r = 0; r < 6; r++)
 	best = min (best, seconds (op, n)/n);

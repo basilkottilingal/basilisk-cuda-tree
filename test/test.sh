@@ -48,6 +48,32 @@ tree() {
     test-tree-ids.c nano-vdb.o -o t -lm && ./t $3 $4
 }
 
+# our tree against Basilisk's: dimension grid level rounds periodic...
+# compiled once, then all the periodic cases at the same time. The pool starts
+# very small, so that the arrays move often
+owntree() {
+  local O="gcc -std=c99 -Wall -Wextra $SAN -DFAMILY_POOL_MIN=4 -Ddimension=$1 -c"
+  $O nano-vdb.c && $O family-pool.c && $O tree.c && $O our-tree.c &&
+  $BASILISK/qcc -Wall $SAN -disable-dimensions -grid=$2 test-tree.c \
+    nano-vdb.o family-pool.o tree.o our-tree.o -o t -lm || return 1
+  local level=$3 rounds=$4 p pids=() bad=0; shift 4
+  for p in "$@"; do ./t $level $p $rounds > case$p 2>&1 & pids+=($!); done
+  for p in "${pids[@]}"; do wait $p || bad=1; done
+  for p in "$@"; do echo "periodic $p:"; cat case$p; done
+  return $bad
+}
+
+# the same, then the kernels on its links: dimension grid level periodic rounds
+owntreegpu() {
+  local O="gcc -std=c99 -O2 -Ddimension=$1 -c"
+  $O nano-vdb.c && $O family-pool.c && $O tree.c && $O our-tree.c &&
+  nvcc -arch=sm_86 -O2 -Ddimension=$1 -c tree-gpu.cu -o gpu.o &&
+  $BASILISK/qcc -O2 -Wall -DTEST_GPU=1 -disable-dimensions -grid=$2 \
+    test-tree.c nano-vdb.o family-pool.o tree.o our-tree.o gpu.o -o t \
+    -L$(dirname $(which nvcc))/../lib64 \
+    -lcudart_static -lstdc++ -ldl -lrt -lpthread -lm && ./t $3 $4 $5
+}
+
 # the lookup table in a kernel against the CPU
 kernel() {
   gcc -std=c99 -O2 -Ddimension=3 -c nano-vdb.c -o nano-vdb.o &&
@@ -116,7 +142,7 @@ run() { # name function arguments
   local dir=$B/${#names[@]}
   names+=("$1"); shift
   while [ $(jobs -rp | wc -l) -ge $jobs ]; do wait -n; done
-  mkdir $dir && cp ../*.h ../*.c ../*.cu ../*.cuh *.c *.cu $dir
+  mkdir $dir && cp ../*.h ../*.c ../*.cu ../*.cuh *.c *.h *.cu $dir
   ( cd $dir; "$@" > log 2>&1; echo $? > status ) &
 }
 
@@ -138,12 +164,18 @@ run "links 2D, periodic all"  links 2 quadtree 7 3
 run "links 3D"                links 3 octree 6 0
 run "links 3D, periodic x"    links 3 octree 6 1
 run "links 3D, periodic all"  links 3 octree 6 3
+run "own tree 1D"             owntree 1 bitree 9 200 0 1
+run "own tree 2D"             owntree 2 quadtree 7 90 0 1 3
+run "own tree 3D"             owntree 3 octree 5 25 0 1 3
 fi
 if [ $gpu = 1 ]; then
   wait
   jobs=1   # never two programs on the card
   run "lookup 3D, GPU"        kernel
   run "tree 3D depth 15, GPU" treegpu 15
+  run "own tree 2D, GPU"         owntreegpu 2 quadtree 7 0 90
+  run "own tree 3D, GPU"         owntreegpu 3 octree 6 0 30
+  run "own tree 3D, GPU, periodic" owntreegpu 3 octree 6 3 30
   run "laplacian 2D, GPU"        laplacian double 2 quadtree 9 0 1e-4
   run "laplacian 3D, GPU"        laplacian double 3 octree 7 3 1e-3
   run "laplacian 3D, GPU, float" laplacian float  3 octree 7 0 1e-3

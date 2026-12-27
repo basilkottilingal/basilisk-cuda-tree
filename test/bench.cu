@@ -8,7 +8,7 @@ is than `float` when only the arithmetic counts. */
 #include <cstdlib>
 #include <algorithm>
 #include <chrono>
-#include "grid-common.h"
+#include "tree-cuda-common.h"
 
 __global__ void arithmetic (Real * out, Real a, Real b)
 {

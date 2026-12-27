@@ -1,6 +1,7 @@
 #!/bin/bash
 # Compares the speed of the GPU, in single and double precision, with that of
-# Basilisk on the CPU in double precision, on 3D adapted meshes.
+# Basilisk on the CPU in double precision, on 3D adapted meshes. The last
+# operations change the mesh: they run on one core of the CPU, see bench.c.
 #
 # usage: ./bench.sh [-n] [LEVEL...]      from 4 to 8, default: 6 7 8
 #   -n      do not save the results in bench.txt
@@ -16,7 +17,7 @@ for arg in "$@"; do
   case $arg in
     -n)       save=0 ;;
     [4-8])    levels+=("$arg") ;;
-    *)        sed -n '2,11s/^# \?//p' "$0"; exit 1 ;;
+    *)        sed -n '2,12s/^# \?//p' "$0"; exit 1 ;;
   esac
 done
 [ ${#levels[@]} = 0 ] && levels=(6 7 8)
@@ -26,7 +27,7 @@ THREADS=${THREADS:-$cores}
 B=$(mktemp -d) || exit 1
 trap 'rm -rf "$B"' EXIT
 for p in float double cpu; do
-  mkdir $B/$p && cp ../*.h ../*.c ../*.cu ../*.cuh *.c *.cu $B/$p || exit 1
+  mkdir $B/$p && cp ../*.h ../*.c ../*.cu ../*.cuh *.c *.h *.cu $B/$p || exit 1
 done
 
 QCC="$BASILISK/qcc -O2 -Wall -disable-dimensions -grid=octree"
@@ -35,9 +36,10 @@ CUDALIB="-L$(dirname $(which nvcc))/../lib64 -lcudart_static -lstdc++ -ldl -lrt 
 gpu() { # float or double
   local P=; [ $1 = float ] && P=-DSINGLE_PRECISION
   cd $B/$1 &&
-  gcc -std=c99 -O2 $P -Ddimension=3 -c nano-vdb.c -o nano-vdb.o &&
+  gcc -std=c99 -O2 $P -Ddimension=3 -c nano-vdb.c family-pool.c tree.c our-tree.c &&
   nvcc -arch=sm_86 -O2 $P -Ddimension=3 -c tree-gpu.cu test-heat.cu bench.cu &&
-  $QCC $P -DBENCH_GPU=1 bench.c nano-vdb.o tree-gpu.o test-heat.o bench.o \
+  $QCC $P -DBENCH_GPU=1 bench.c nano-vdb.o family-pool.o tree.o our-tree.o \
+    tree-gpu.o test-heat.o bench.o \
     -o bench $CUDALIB -lm
 }
 cpu() {

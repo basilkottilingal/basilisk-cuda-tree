@@ -11,10 +11,10 @@
   Links are node numbers, not pointers, so the arrays can be copied to the
   GPU as they are. "Nothing here" is NVDB_NONE everywhere.
 
-  Indices include the ghost cells: 0 <= i < 2^l + 2*GHOST. */
+  Indices include the ghost cells: 0 <= i < 2^l + 2*GHOSTS. */
 
   #include <stddef.h>
-  #include "grid-common.h"
+  #include "tree-cuda-common.h"
 
   #ifdef __CUDACC__
   #  define NVDB_FN __host__ __device__ static inline
@@ -64,7 +64,7 @@
   /* cells per side of level l, ghosts included */
   NVDB_FN int nvdb_width (int l)
   {
-    return (1 << l) + 2*GHOST;
+    return (1 << l) + 2*GHOSTS;
   }
 
   /* entries per side of the top table of level l */

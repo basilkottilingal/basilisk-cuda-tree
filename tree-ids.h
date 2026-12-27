@@ -16,10 +16,6 @@ To be included after the grid, in a program compiled with qcc. */
 
 #include "nano-vdb.h"
 
-#if GHOST != GHOSTS
-# error "nano-vdb.h and the grid use different numbers of ghost cells"
-#endif
-
 typedef struct {
   int x[dimension]; // indices, including ghost cells
   int level;

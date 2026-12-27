@@ -12,23 +12,58 @@ a family given twice, or a value lost when the arrays grow, is seen. */
 #define NC (1 << dimension)
 enum { NEVER, INUSE, FREED, REUSABLE };
 
-static long checks = 0, failures = 0;
+static long checks = 0, failures = 0, changes = 0;
 #define CHECK(cond) do { checks++; if (!(cond) && failures++ < 5)       \
       printf ("line %d: failed: %s\n", __LINE__, #cond); } while (0)
 
 static int state[N], list[N], n = 0;  // list: the families in use
 static double stamp[N], now = 0;
+static char before[N];       // in use at the last family_commit()
+static int out[N];
 
 static double * a = NULL;                     // for each cell
 static unsigned char * flags = NULL;          // for each cell
 static struct { double v; int f; } * b = NULL; // for each family
 static double * late = NULL;                  // attached during the test
 
+static int lowest = 0;       // no reusable family before this one
+
+static void commit (FamilyPool * p)
+{
+  // the changes, against what this test knows
+  int na = family_added (p, NULL), nr = family_removed (p, NULL), i = 0;
+  CHECK (family_added (p, out) == na);
+  for (int f = 0; f < N; f++)
+    if (state[f] == INUSE && !before[f])
+      { CHECK (i < na && out[i] == f); i++; }
+  CHECK (i == na);
+  CHECK (family_removed (p, out) == nr);
+  i = 0;
+  for (int f = 0; f < N; f++)
+    if (state[f] != INUSE && before[f])
+      { CHECK (i < nr && out[i] == f); i++; }
+  CHECK (i == nr);
+  changes += na + nr;
+
+  family_commit (p);
+  CHECK (family_added (p, out) == 0 && family_removed (p, out) == 0);
+  for (int f = 0; f < N; f++) {
+    if (state[f] == FREED)
+      state[f] = REUSABLE;
+    before[f] = state[f] == INUSE;
+  }
+  lowest = 0;
+}
+
 static int take (FamilyPool * p)
 {
   int f = family_alloc (p), first = family_first (p, f);
   CHECK (f >= 0 && f < N && f < family_end (p));
   CHECK (state[f] == NEVER || state[f] == REUSABLE);
+  // the lowest one
+  while (lowest < N && state[lowest] != REUSABLE)
+    lowest++;
+  CHECK (lowest < N ? f == lowest : f == family_end (p) - 1);
   state[f] = INUSE, stamp[f] = ++now, list[n++] = f;
   for (int c = 0; c < NC; c++)
     a[first + c] = NC*now + c, flags[first + c] = (f + c) % 251;
@@ -93,21 +128,14 @@ int main()
         // the old values stay until family_commit()
         CHECK (b[f].v == stamp[f] && a[family_first (p, f)] == NC*stamp[f]);
       }
-    if (round % 3 == 0) {
-      family_commit (p);
-      for (int f = 0; f < N; f++)
-        if (state[f] == FREED)
-          state[f] = REUSABLE;
-    }
+    if (round % 3 == 0)
+      commit (p);
     verify (p, nroot, late != NULL);
   }
 
   // all the reusable ones are given before any new one
-  family_commit (p);
+  commit (p);
   int end = family_end (p);
-  for (int f = 0; f < N; f++)
-    if (state[f] == FREED)
-      state[f] = REUSABLE;
   while (family_used (p) < end)
     take (p);
   CHECK (family_end (p) == end && family_ids (p) == nroot + end*NC);
@@ -128,7 +156,7 @@ int main()
   family_pool_destroy (p);
   CHECK (b == NULL && flags == NULL && late == NULL);
 
-  CHECK (growths > 10 && reused > 1000);
+  CHECK (growths > 10 && reused > 1000 && changes > 10000);
   printf ("%dD: %d families, arrays doubled %d times, %d reused\n",
           dimension, end, growths, reused);
   printf ("%dD: %ld checks, %ld failures\n", dimension, checks, failures);

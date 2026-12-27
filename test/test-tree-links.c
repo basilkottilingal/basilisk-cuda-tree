@@ -183,7 +183,7 @@ static void check_coordinates (TreeIds * t, const TreeLinks * h, scalar s)
     for (int e = 0; e < h->nleaves; e++) {
       int id = h->leaves[e];
       double Delta = L0/(1 << h->level[id]);
-      CHECK (f[id] == (Real) ((h->x[d][id] - GHOST + 0.5)*Delta + origin[d]));
+      CHECK (f[id] == (Real) ((h->x[d][id] - GHOSTS + 0.5)*Delta + origin[d]));
     }
     for (int id = 0; id < h->n; id++)
       CHECK (h->x[d][id] == t->index[id].x[d]);

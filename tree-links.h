@@ -7,41 +7,9 @@
   Plain C: included by files compiled with gcc, qcc and nvcc. */
 
   #include <stdint.h>
-  #include "grid-common.h"
+  #include "tree-cuda-common.h"
   #include "nano-vdb.h"           /* NVDB_FN: CPU and GPU function */
 
-  #define TREE_NCHILDREN   (1 << dimension)
-
-  #if dimension == 1
-  #  define TREE_NGROUPS   3     /* 3^dimension */
-  #  define TREE_DARGS     int dx
-  #  define TREE_DIDX      dx
-  #elif dimension == 2
-  #  define TREE_NGROUPS   9
-  #  define TREE_DARGS     int dx, int dy
-  #  define TREE_DIDX      dx, dy
-  #else
-  #  define TREE_NGROUPS   27
-  #  define TREE_DARGS     int dx, int dy, int dz
-  #  define TREE_DIDX      dx, dy, dz
-  #endif
-
-  /* directions: nbr [NBR (d, 0)] is on the left along axis d, 1 on the right */
-  #define NBR(d, side)       (2*(d) + (side))
-
-  typedef enum
-  {
-    TREE_NODE_LEAF = 1,
-    TREE_NODE_IS_PRUNED = 2,      /* its subtree freed: tree_prune ()        */
-    TREE_NODE_HAS_CHILDREN = 4,   /* child [id] >= 0. Also true for leaves
-                                     with halo children: see LEAF            */
-    TREE_NODE_REFINE = 8,         /* needs refining: adapt.h                 */
-    TREE_NODE_COARSEN = 16,       /* may be coarsened, with its family       */
-    TREE_NODE_IS_INACTIVE = 32,   /* structure only: flags, pid, no data
-                                     of this process's (tree-mpi.h)          */
-    TREE_NODE_IS_HALO = 64,       /* interpolated from the coarser level     */
-    TREE_NODE_IS_BOUNDARY = 128   /* ghost cell, outside the domain          */
-  } TREENodeFlags;
 
   /**
   ## Hyperedges
@@ -100,7 +68,7 @@
     uint8_t * flags;                 // TREENodeFlags
     uint8_t * level;                 // for Delta, as leaves mix levels
     uint16_t * x[dimension];         // i, j, k, ghost cells included:
-                                     // x = (i - GHOST + 0.5)*Delta + X0
+                                     // x = (i - GHOSTS + 0.5)*Delta + X0
     int * leaves, nleaves;           // ids of the leaves, by level
     int leafstart[TREE_MAX_DEPTH + 2]; // first entry in leaves of each level
     int * active, nactive;           // leaves and refined cells, by level

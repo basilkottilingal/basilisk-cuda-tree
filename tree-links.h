@@ -58,6 +58,9 @@
   RESTRICTION  | refined cell         | 1     | 2^d | its children
   PROLONGATION | halo cell            | 2^d   | 1   | parent and its neighbours
   BOUNDARY     | ghost cell           | 1     | 1   | cell inside the domain
+  FLUX + d     | coarse face, axis d  | 2^d/2 | 1   | its fine faces
+
+  For FLUX, target and sources are faces: see `faces` in TreeLinks.
 
   Prolongation: source w is the parent, moved by one cell towards the target
   along x if w & 1, y if w & 2, z if w & 4. The weight of bilinear
@@ -74,7 +77,9 @@
 
   typedef enum
   {
-    TREE_RESTRICTION, TREE_PROLONGATION, TREE_BOUNDARY, TREE_NEDGES
+    TREE_RESTRICTION, TREE_PROLONGATION, TREE_BOUNDARY,
+    TREE_FLUX,                             /* one for each axis: TREE_FLUX + d */
+    TREE_NEDGES = TREE_FLUX + dimension
   } TreeEdgeKind;
 
   typedef struct {
@@ -96,12 +101,27 @@
     uint8_t * level;                 // for Delta, as leaves mix levels
     uint16_t * x[dimension];         // i, j, k, ghost cells included:
                                      // x = (i - GHOST + 0.5)*Delta + X0
-    int * leaves, nleaves;           // ids of the leaves
+    int * leaves, nleaves;           // ids of the leaves, by level
+    int leafstart[TREE_MAX_DEPTH + 2]; // first entry in leaves of each level
+    int * active, nactive;           // leaves and refined cells, by level
+    int activestart[TREE_MAX_DEPTH + 2];
+    int * faces[dimension];          // faces of the leaves: the face on the
+    int nfaces[dimension];           // left of cell id, along each axis
     HyperEdges edges[TREE_NEDGES];   // one cache for each TreeEdgeKind
     int * halo, nhalo;               // ids of the halo cells, by level: the
                                      // targets of TREE_PROLONGATION
     int halostart[TREE_MAX_DEPTH + 2]; // first entry in halo of each level
   } TreeLinks;
+
+  /* A cell with children in use, not only halo ones */
+  NVDB_FN int tree_is_refined (uint8_t flags)
+  {
+    return !(flags & (TREE_NODE_LEAF | TREE_NODE_IS_HALO |
+                      TREE_NODE_IS_BOUNDARY));
+  }
+
+  /* A face field: x[d][id] is the face on the left of cell id along axis d */
+  typedef struct { Real * x[dimension]; } FaceField;
 
   /**
   ## Neighbours up to two cells away, diagonals included
@@ -173,6 +193,8 @@
   Real * gpu_field_new      (int max);            /* starts at zero */
   void   gpu_field_upload   (Real * d, const Real * h, int n);
   void   gpu_field_download (Real * h, const Real * d, int n);
+  void   gpu_field_copy     (Real * to, const Real * from, int n); /* on the
+                                                                  card */
   void   gpu_field_free     (Real * d);
 
   /* out = Laplacian of p, on the leaves only. L0: size of the domain */
@@ -189,6 +211,34 @@
   void   gpu_prolongation_level (const TreeLinks * d, Real * p, int l);
   void   gpu_ghosts_level       (const TreeLinks * d, Real * p,
                                  const TreeBC * bc, double L0, int l);
+
+  /* Face fields (faces.cuh). For a conservative scheme: compute a flux on the
+     faces, then gpu_flux_matching(), then gpu_divergence(). */
+  FaceField gpu_face_new    (int max);            /* starts at zero */
+  void   gpu_face_free      (FaceField * f);
+  void   gpu_face_gradient  (const TreeLinks * d, const Real * p, FaceField g,
+                             double L0);
+  void   gpu_flux_matching  (const TreeLinks * d, FaceField f);
+  void   gpu_divergence     (const TreeLinks * d, FaceField f, Real * out,
+                             double L0);          /* on the leaves only */
+
+  /* boundary_level() and restriction() of Basilisk (loops.cuh) */
+  void   gpu_boundary_level (const TreeLinks * d, Real * p, const TreeBC * bc,
+                             double L0, int l);
+  void   gpu_restriction    (const TreeLinks * d, Real * p);
+
+  /* A sample multigrid solver (poisson.cuh), for
+     div (grad a) + lambda*a = b. a: initial guess, then the solution */
+  typedef struct {
+    int i;                /* number of iterations */
+    double resb, resa;    /* maximum residual before and after */
+    double sum;           /* sum of b */
+    int nrelax;           /* number of relaxations */
+  } TreeMgStats;
+
+  TreeMgStats gpu_poisson   (const TreeLinks * d, Real * a, const Real * b,
+                             const TreeBC * bc, double lambda,
+                             double tolerance, int nrelax, double L0);
 
   void   gpu_wait           (void);
 

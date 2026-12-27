@@ -74,7 +74,7 @@ laplacian() {
     -lcudart_static -lstdc++ -ldl -lrt -lpthread -lm && ./t $4 $5 $6
 }
 
-# the heat equation on the GPU: precision dimension grid level case steps
+# the heat equation on the GPU: precision dimension grid level case steps flux
 heat() {
   local P=; [ $1 = float ] && P=-DSINGLE_PRECISION
   gcc -std=c99 -O2 $P -Ddimension=$2 -c nano-vdb.c -o nano-vdb.o &&
@@ -82,7 +82,17 @@ heat() {
   nvcc -arch=sm_86 -O2 $P -Ddimension=$2 -c test-heat.cu -o heat.o &&
   $BASILISK/qcc -O2 -Wall $P -disable-dimensions -grid=$3 \
     test-heat.c nano-vdb.o gpu.o heat.o -o t -L$(dirname $(which nvcc))/../lib64 \
-    -lcudart_static -lstdc++ -ldl -lrt -lpthread -lm && ./t $4 $5 $6
+    -lcudart_static -lstdc++ -ldl -lrt -lpthread -lm && ./t $4 $5 $6 $7
+}
+
+# the Poisson solver on the GPU: precision dimension grid level case
+poisson() {
+  local P=; [ $1 = float ] && P=-DSINGLE_PRECISION
+  gcc -std=c99 -O2 $P -Ddimension=$2 -c nano-vdb.c -o nano-vdb.o &&
+  nvcc -arch=sm_86 -O2 $P -Ddimension=$2 -c tree-gpu.cu -o gpu.o &&
+  $BASILISK/qcc -O2 -Wall $P -disable-dimensions -grid=$3 \
+    test-poisson.c nano-vdb.o gpu.o -o t -L$(dirname $(which nvcc))/../lib64 \
+    -lcudart_static -lstdc++ -ldl -lrt -lpthread -lm && ./t $4 $5
 }
 
 names=()
@@ -122,6 +132,20 @@ if [ $gpu = 1 ]; then
   run "heat 3D, periodic all"    heat double 3 octree 6 1 100
   run "heat 3D, walls"           heat double 3 octree 6 2 100
   run "heat 3D, float"           heat float  3 octree 6 0 100
+  run "heat 2D, flux"            heat double 2 quadtree 7 0 200 1
+  run "heat 2D, flux, walls"     heat double 2 quadtree 7 2 200 1
+  run "heat 3D, flux"            heat double 3 octree 6 0 100 1
+  run "heat 3D, flux, periodic"  heat double 3 octree 6 1 100 1
+  run "heat 3D, flux, walls"     heat double 3 octree 6 2 100 1
+  run "heat 3D, flux, float"     heat float  3 octree 6 0 100 1
+  run "poisson 2D"               poisson double 2 quadtree 8 0
+  run "poisson 2D, walls"        poisson double 2 quadtree 8 2
+  run "poisson 3D"               poisson double 3 octree 6 0
+  run "poisson 3D, periodic all" poisson double 3 octree 6 1
+  run "poisson 3D, walls"        poisson double 3 octree 6 2
+  run "poisson 3D, lambda"       poisson double 3 octree 6 3
+  run "poisson 3D, uniform"      poisson double 3 octree 6 4
+  run "poisson 3D, float"        poisson float  3 octree 6 0
 fi
 wait
 

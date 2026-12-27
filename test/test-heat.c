@@ -9,7 +9,11 @@ all the steps are done on the card, and the result is downloaded once.
 It is compared with the same scheme written with Basilisk's `foreach()`, and
 for a Gaussian far from the walls, with the exact solution.
 
-See test.sh. usage: test-heat LEVEL CASE STEPS
+The Laplacian is either computed directly in the cells, or as the divergence of
+fluxes on the faces (FLUX = 1). Only the second one conserves heat when the mesh
+has several levels.
+
+See test.sh. usage: test-heat LEVEL CASE STEPS FLUX
 CASE 0: Gaussian, 1: Gaussian in a periodic box, 2: walls at different
 temperatures */
 
@@ -20,6 +24,8 @@ temperatures */
 /* test-heat.cu */
 void gpu_heat_step (const TreeLinks * d, Real * T, Real * lap,
 		    const TreeBC * bc, double L0, double dt);
+void gpu_heat_flux_step (const TreeLinks * d, Real * T, Real * lap, FaceField g,
+			 const TreeBC * bc, double L0, double dt);
 
 static long checks = 0, failures = 0;
 #define CHECK(cond) do { checks++; if (!(cond) && failures++ < 5)	\
@@ -46,6 +52,7 @@ int main (int argc, char * argv[])
   int maxlevel = argc > 1 ? atoi (argv[1]) : 6;
   int test = argc > 2 ? atoi (argv[2]) : 0;
   int steps = argc > 3 ? atoi (argv[3]) : 100;
+  bool flux = argc > 4 && atoi (argv[4]);
   L0 = 8.;
   origin (-L0/2., -L0/2., -L0/2.);
   if (test == 1) {
@@ -103,11 +110,15 @@ int main (int argc, char * argv[])
     if (!(h.flags[id] & TREE_NODE_LEAF))
       f[id] = 1e30;
   Real * dT = gpu_field_new (d.max), * dlap = gpu_field_new (d.max);
+  FaceField dg = gpu_face_new (d.max);
   gpu_field_upload (dT, f, t.n);
   gpu_wait();
   timer tm = timer_start();
   for (int i = 0; i < steps; i++)
-    gpu_heat_step (&d, dT, dlap, bc, L0, dt);
+    if (flux)
+      gpu_heat_flux_step (&d, dT, dlap, dg, bc, L0, dt);
+    else
+      gpu_heat_step (&d, dT, dlap, bc, L0, dt);
   gpu_wait();
   double gpu = timer_elapsed (tm)/steps;
   gpu_field_download (f, dT, t.n);
@@ -116,13 +127,25 @@ int main (int argc, char * argv[])
   The same with Basilisk. */
 
   tm = timer_start();
+  face vector g[];
   for (int i = 0; i < steps; i++) {
-    foreach (serial) {
-      double sum = 0.;
-      foreach_dimension()
-	sum += T[1] + T[-1];
-      lap[] = (sum - 2.*dimension*T[])/sq(Delta);
+    if (flux) {
+      foreach_face (serial)
+	g.x[] = (T[] - T[-1])/Delta;
+      foreach (serial) { // Basilisk matches the fluxes before this loop
+	double sum = 0.;
+	foreach_dimension()
+	  sum += g.x[1] - g.x[];
+	lap[] = sum/Delta;
+      }
     }
+    else
+      foreach (serial) {
+	double sum = 0.;
+	foreach_dimension()
+	  sum += T[1] + T[-1];
+	lap[] = (sum - 2.*dimension*T[])/sq(Delta);
+      }
     foreach (serial)
       T[] += dt*lap[];
   }
@@ -152,10 +175,15 @@ int main (int argc, char * argv[])
     printf ("  error with the exact solution %.2e, heat gained %+.2e\n",
 	    exact, gain);
     CHECK (exact < 0.1*change);
+    if (flux)
+      CHECK (fabs (gain) < (sizeof (Real) == 4 ? 1e-5 : 1e-12));
+    else
+      CHECK (fabs (gain) > 1e-3); // shows that the test can see it
   }
 
   gpu_field_free (dT);
   gpu_field_free (dlap);
+  gpu_face_free (&dg);
   gpu_links_free (&d);
   tree_links_free (&h);
   tree_ids_free (&t);

@@ -22,3 +22,78 @@ heat-step        1.1452     1.9532     89.943    186.758   1.71          46.0
 
 arithmetic only: float 11599, double 187 Gflop/s
 
+=== 2026-12-27 04:57  250aa9c stages 1-4. ┌─────┬──────� (+ uncommitted changes)
+NVIDIA RTX A3000 Laptop GPU, 595.112.07, 11th Gen Intel(R) Core(TM) i9-11950H @ 2.60GHz
+load before: CPU 18.44, GPU 0 %
+
+level 6: 58192 leaves, 103253 cells (ms)
+              GPU float GPU double     CPU x8     CPU x1   double/float  CPU x8/GPU double
+boundary         0.0347     0.0424      0.182      0.827   1.22          4.3
+laplacian        0.0062     0.0218      0.092      0.653   3.52          4.2
+heat-step        0.0486     0.0761      0.325      1.833   1.57          4.3
+gradient         0.0129     0.0327      0.126      0.836   2.53          3.9
+matching         0.0072     0.0080      0.026      0.084   1.11          3.3
+divergence       0.0043     0.0167      0.071      0.521   3.88          4.3
+flux-step        0.0772     0.1160      0.465      2.679   1.50          4.0
+
+level 7: 463352 leaves, 665045 cells (ms)
+              GPU float GPU double     CPU x8     CPU x1   double/float  CPU x8/GPU double
+boundary         0.0678     0.0960      3.305     10.167   1.42          34.4
+laplacian        0.0860     0.1457      3.817     10.688   1.69          26.2
+heat-step        0.1898     0.2998     10.046     26.735   1.58          33.5
+gradient         0.1255     0.2061      3.532     11.974   1.64          17.1
+matching         0.0074     0.0086      0.058      0.611   1.16          6.7
+divergence       0.0759     0.1128      3.110      9.252   1.49          27.6
+flux-step        0.3170     0.4865     14.251     37.834   1.53          29.3
+
+level 8: 3700992 leaves, 4748117 cells (ms)
+              GPU float GPU double     CPU x8     CPU x1   double/float  CPU x8/GPU double
+boundary         0.2267     0.3571     32.397     79.206   1.58          90.7
+laplacian        0.6436     1.1345     39.572     86.523   1.76          34.9
+heat-step        1.1493     1.9704    103.597    222.539   1.71          52.6
+gradient         0.8855     1.5896     36.011     92.473   1.80          22.7
+matching         0.0278     0.0344      1.001      5.529   1.24          29.1
+divergence       0.5662     0.8386     34.344     73.511   1.48          41.0
+flux-step        1.9836     3.3297    136.375    305.177   1.68          41.0
+
+arithmetic only: float 10634, double 187 Gflop/s
+
+=== 2026-12-27 05:12  250aa9c stages 1-4. ┌─────┬──────� (+ uncommitted changes)
+NVIDIA RTX A3000 Laptop GPU, 595.112.07, 11th Gen Intel(R) Core(TM) i9-11950H @ 2.60GHz
+load before: CPU 7.21, GPU 0 %
+
+level 6: 58192 leaves, 103253 cells (ms)
+              GPU float GPU double     CPU x8     CPU x1   double/float  CPU x8/GPU double
+boundary         0.0356     0.0426      0.183      1.073   1.20          4.3
+laplacian        0.0054     0.0220      0.083      0.682   4.07          3.8
+heat-step        0.0495     0.0786      0.123      0.952   1.59          1.6
+gradient         0.0129     0.0326      0.112      0.877   2.53          3.4
+matching         0.0073     0.0080      0.026      0.147   1.10          3.3
+divergence       0.0043     0.0164      0.065      0.544   3.81          4.0
+flux-step        0.0776     0.1187      0.288      2.081   1.53          2.4
+poisson          3.9419     5.3063     16.883     84.546   1.35          3.2
+
+level 7: 463352 leaves, 665045 cells (ms)
+              GPU float GPU double     CPU x8     CPU x1   double/float  CPU x8/GPU double
+boundary         0.0679     0.0978      4.025     12.370   1.44          41.2
+laplacian        0.0858     0.1460      4.797     12.639   1.70          32.9
+heat-step        0.1901     0.3017      9.006     20.010   1.59          29.9
+gradient         0.1257     0.2094      4.467     12.757   1.67          21.3
+matching         0.0075     0.0085      0.061      0.640   1.13          7.2
+divergence       0.0761     0.1134      4.112      9.778   1.49          36.3
+flux-step        0.3180     0.4891     12.651     32.505   1.54          25.9
+poisson         12.6023    18.4230    500.803   1464.556   1.46          27.2
+
+level 8: 3700992 leaves, 4748117 cells (ms)
+              GPU float GPU double     CPU x8     CPU x1   double/float  CPU x8/GPU double
+boundary         0.2262     0.3587     35.974     91.696   1.59          100.3
+laplacian        0.6443     1.1363     46.543    103.081   1.76          41.0
+heat-step        1.1472     1.9875     84.517    161.299   1.73          42.5
+gradient         0.8848     1.5929     42.782    101.782   1.80          26.9
+matching         0.0281     0.0348      1.331      6.491   1.24          38.3
+divergence       0.5665     0.8396     40.997     86.402   1.48          48.8
+flux-step        1.9833     3.3427    124.633    253.573   1.69          37.3
+poisson         84.9770   141.6970   6262.626  14102.398   1.67          44.2
+
+arithmetic only: float 11355, double 187 Gflop/s
+

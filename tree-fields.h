@@ -37,6 +37,10 @@ static void tree_links_alloc (TreeLinks * h, int n)
   NEW (h->parent, int);
   NEW (h->child, int);
   NEW (h->leaves, int);
+  NEW (h->active, int);
+  for (int d = 0; d < dimension; d++) {
+    NEW (h->faces[d], int);
+  }
   NEW (h->flags, uint8_t);
   NEW (h->level, uint8_t);
 }
@@ -203,6 +207,56 @@ static void tree_edges_update (TreeLinks * h, const TreeIds * t)
 }
 
 /**
+The faces of the leaves, as in Basilisk's `foreach_face()`, and the coarse
+faces which are replaced by finer ones, as in `halo_face()`.
+
+A face is given by the cell on its right. If this cell and the one on the left
+are
+
+* leaf and leaf, or leaf and halo or ghost cell: it is a face of the list,
+* leaf and refined: it is a coarse face. Its fine faces are the left faces of
+  the children which touch it. Halo children are as good as others. */
+
+static void tree_faces_update (TreeLinks * h)
+{
+  for (int d = 0; d < dimension; d++) {
+    HyperEdges * a = &h->edges[TREE_FLUX + d];
+    int ncoarse = 0, bit = 1 << (dimension - 1 - d); // of the child number
+    h->nfaces[d] = 0;
+    for (int pass = 0; pass < 2; pass++) { // counts, then fills
+      if (pass)
+	hyperedges_init (a, ncoarse, TREE_NCHILDREN/2, 1, false);
+      for (int l = 0; l <= TREE_MAX_DEPTH; l++) {
+	a->start[l] = a->n;
+	for (int id = h->start[l]; id < h->start[l + 1]; id++) {
+	  int left = h->nbr[NBR (d, 0)][id];
+	  if (left < 0)
+	    continue;
+	  bool leaf = h->flags[id] & TREE_NODE_LEAF;
+	  bool leafleft = h->flags[left] & TREE_NODE_LEAF;
+	  if (!leaf && !leafleft)
+	    continue;
+	  if (!tree_is_refined (h->flags[id]) &&
+	      !tree_is_refined (h->flags[left])) {
+	    if (pass)
+	      h->faces[d][h->nfaces[d]++] = id;
+	  }
+	  else if (!pass)
+	    ncoarse++;
+	  else {
+	    for (int c = 0, w = 0; c < TREE_NCHILDREN; c++)
+	      if (!(c & bit))
+		a->source[w++][a->n] = h->child[id] + c;
+	    a->target[a->n++] = id;
+	  }
+	}
+      }
+    }
+    a->start[TREE_MAX_DEPTH + 1] = a->n;
+  }
+}
+
+/**
 Fills the links from the lookup table. `h` must be zero the first time. */
 
 trace
@@ -211,7 +265,7 @@ void tree_links_update (TreeLinks * h, const TreeIds * t)
   const NanoVDB * m = &t->lookup;
   tree_links_alloc (h, t->n);
   h->n = t->n;
-  h->nleaves = 0;
+  h->nleaves = h->nactive = 0;
   for (int l = 0; l < TREE_MAX_DEPTH + 2; l++)
     h->start[l] = t->start[l];
 
@@ -250,12 +304,23 @@ void tree_links_update (TreeLinks * h, const TreeIds * t)
       flags |= TREE_NODE_HAS_CHILDREN;
     h->flags[id] = flags;
     h->level[id] = l;
+    if (!(flags & (TREE_NODE_IS_HALO | TREE_NODE_IS_BOUNDARY)))
+      h->active[h->nactive++] = id;
     for (int d = 0; d < dimension; d++)
       h->x[d][id] = x[d];
   }
 
+  /* ids increase with the level, so these lists are sorted by level */
+  for (int l = 0, i = 0, j = 0; l < TREE_MAX_DEPTH + 2; l++) {
+    while (i < h->nleaves && h->level[h->leaves[i]] < l)
+      i++;
+    while (j < h->nactive && h->level[h->active[j]] < l)
+      j++;
+    h->leafstart[l] = i, h->activestart[l] = j;
+  }
   tree_groups_update (h, t);
   tree_edges_update (h, t);
+  tree_faces_update (h);
 }
 
 void tree_links_free (TreeLinks * h)
@@ -263,7 +328,7 @@ void tree_links_free (TreeLinks * h)
   for (int d = 0; d < 2*dimension; d++)
     free (h->nbr[d]);
   for (int d = 0; d < dimension; d++)
-    free (h->x[d]);
+    free (h->x[d]), free (h->faces[d]);
   for (int d = 0; d < TREE_NGROUPS; d++)
     free (h->group[d]);
   for (int k = 0; k < TREE_NEDGES; k++) // this frees h->halo
@@ -271,6 +336,7 @@ void tree_links_free (TreeLinks * h)
   free (h->parent);
   free (h->child);
   free (h->leaves);
+  free (h->active);
   free (h->flags);
   free (h->level);
   *h = (TreeLinks){0};

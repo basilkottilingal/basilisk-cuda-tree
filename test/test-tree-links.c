@@ -138,7 +138,7 @@ static void check_edges (TreeIds * t, const TreeLinks * h, scalar p,
     g[id] = h->flags[id] & TREE_NODE_LEAF ? f[id] : 1e30;
   apply_edges (h, g, bc);
 
-  for (int k = 0; k < TREE_NEDGES; k++) {
+  for (int k = 0; k < TREE_FLUX; k++) { // the edges which write cells
     const HyperEdges * a = &h->edges[k];
     CHECK (a->start[0] == 0 && a->start[TREE_MAX_DEPTH + 1] == a->n);
     for (int l = 0; l <= TREE_MAX_DEPTH; l++)
@@ -205,6 +205,25 @@ static void check_flags (TreeIds * t, const TreeLinks * h, scalar mark)
   for (int id = 0; id < h->n; id++) {
     CHECK (((h->flags[id] & TREE_NODE_LEAF) != 0) == (f[id] == 1.));
     CHECK (((h->flags[id] & TREE_NODE_IS_HALO) != 0) == (f[id] == 2.));
+  }
+}
+
+/* the lists by level, against foreach_level_or_leaf() */
+static void check_levels (TreeIds * t, const TreeLinks * h, scalar mark)
+{
+  for (int l = 0; l <= depth(); l++) {
+    reset ({mark}, 0.);
+    foreach_level_or_leaf (l)
+      mark[] = 1.;
+    const Real * f = tree_field_get (t, mark);
+    int n = 0, m = 0;
+    for (int id = 0; id < h->n; id++)
+      n += f[id] == 1.;
+    for (int i = h->activestart[l]; i < h->activestart[l + 1]; i++, m++)
+      CHECK (f[h->active[i]] == 1. && h->level[h->active[i]] == l);
+    for (int i = 0; i < h->leafstart[l]; i++, m++)
+      CHECK (f[h->leaves[i]] == 1. && h->level[h->leaves[i]] < l);
+    CHECK (n == m && n > 0);
   }
 }
 
@@ -286,6 +305,107 @@ static void check_laplacian (TreeIds * t, const TreeLinks * h, TreeLinks * d,
   gpu_field_free (dlap);
 }
 #endif
+
+/* The value of component s (its index) of a face field, in Basilisk */
+static real * at_face (const TreeIds * t, int s, int id)
+{
+  char * c = tree_cell_data (t->index[id].level, t->index[id].x);
+  return &((real *) (c + sizeof (Cell)))[s];
+}
+
+/* The list of faces against foreach_face(), and the matching of the coarse
+   faces against halo_face(). `d` is NULL, or the links on the card */
+static void check_faces (const TreeIds * t, const TreeLinks * h,
+			 const TreeLinks * d)
+{
+  face vector F[];
+#if dimension == 1
+  int s[] = {F.x.i};
+#elif dimension == 2
+  int s[] = {F.x.i, F.y.i};
+#else
+  int s[] = {F.x.i, F.y.i, F.z.i};
+#endif
+  const double unset = 1e30;
+  reset ({F}, unset);
+  foreach_face (serial)
+    F.x[] = sin (3.*x) + cos (2.*y)*(z + 1.);
+
+  Real * f[dimension];
+  int * count = (int *) malloc (h->n*sizeof (int));
+  for (int a = 0; a < dimension; a++) {
+    f[a] = (Real *) malloc (h->n*sizeof (Real));
+    for (int id = 0; id < h->n; id++)
+      f[a][id] = *at_face (t, s[a], id), count[id] = 0;
+    for (int i = 0; i < h->nfaces[a]; i++)
+      count[h->faces[a][i]]++;
+    for (int id = 0; id < h->n; id++)
+      CHECK (count[id] == (f[a][id] != (Real) unset));
+  }
+  free (count);
+
+  vectorl list = {NULL};
+  foreach_dimension()
+    list.x = list_append (list.x, F.x);
+  boundary_face (list);
+  foreach_dimension()
+    free (list.x);
+
+#if TEST_GPU
+  FaceField g = {{NULL}};
+  if (d) {
+    g = gpu_face_new (d->max);
+    for (int a = 0; a < dimension; a++)
+      gpu_field_upload (g.x[a], f[a], h->n);
+    gpu_flux_matching (d, g);
+  }
+#endif
+
+  int nflux = 0;
+  double eps = sizeof (Real) == 4 ? 1e-6 : 1e-15;
+  for (int a = 0; a < dimension; a++) {
+    const HyperEdges * e = &h->edges[TREE_FLUX + a];
+    CHECK (e->start[0] == 0 && e->start[TREE_MAX_DEPTH + 1] == e->n);
+    for (int i = 0; i < e->n; i++) {
+      double sum = 0.;
+      for (int w = 0; w < e->width; w++) {
+	CHECK (f[a][e->source[w][i]] != (Real) unset); // it is in the list
+	sum += f[a][e->source[w][i]];
+      }
+      CHECK (f[a][e->target[i]] == (Real) unset); // and this one is not
+      f[a][e->target[i]] = sum/e->width;
+    }
+    nflux += e->n;
+    // all the faces, also those which must not change
+    for (int id = 0; id < h->n; id++)
+      CHECK (fabs (f[a][id] - (Real) *at_face (t, s[a], id)) <=
+	     10.*eps*(f[a][id] == (Real) unset ? 0. : 1.));
+    // every face of a leaf must be known by now
+    for (int i = 0; i < h->nleaves; i++) {
+      int id = h->leaves[i];
+      CHECK (f[a][id] != (Real) unset);
+      CHECK (f[a][h->nbr[NBR (a, 1)][id]] != (Real) unset);
+    }
+#if TEST_GPU
+    if (d) {
+      Real * r = (Real *) malloc (h->n*sizeof (Real));
+      gpu_field_download (r, g.x[a], h->n);
+      for (int id = 0; id < h->n; id++)
+	CHECK (fabs (r[id] - f[a][id]) <=
+	       10.*eps*(f[a][id] == (Real) unset ? 0. : 1.));
+      free (r);
+    }
+#endif
+  }
+#if TEST_GPU
+  if (d)
+    gpu_face_free (&g);
+#endif
+  printf ("  faces: %d along x, %d coarse faces in all directions\n",
+	  h->nfaces[0], nflux);
+  for (int a = 0; a < dimension; a++)
+    free (f[a]);
+}
 
 #if TEST_GPU
 /* The card gets only the leaves, and must find all the other cells. */
@@ -418,11 +538,14 @@ int main (int argc, char * argv[])
     check_neighbors (&t, &h);
     check_edges (&t, &h, p, tmp, bc);
     check_flags (&t, &h, tmp);
+    check_levels (&t, &h, tmp);
     check_coordinates (&t, &h, tmp);
     check_copy (&t, p, tmp);
+    check_faces (&t, &h, NULL);
 #if TEST_GPU
     check_laplacian (&t, &h, &d, p, tmp);
     check_gpu_boundary (&t, &h, &d, p, tmp, bc);
+    check_faces (&t, &h, &d);
 #endif
   }
 #if TEST_GPU

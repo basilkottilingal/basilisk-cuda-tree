@@ -1,6 +1,7 @@
 #!/bin/bash
 # Builds and runs all the tests, in parallel. Everything is built in a
-# temporary folder: nothing is written here or in src/.
+# temporary folder, with a copy of ../ and of this folder: nothing is written
+# here or in src/.
 #
 # usage: ./test.sh [-v] [nogpu] [name]
 #   -v      show the output of all the tests, not only of those which fail
@@ -8,7 +9,7 @@
 #   name    only run the tests whose name contains this, e.g. links
 
 cd "$(dirname "$0")" || exit 1
-export BASILISK=$(realpath ../../src)
+export BASILISK=$(realpath ../../../src)
 export ASAN_OPTIONS=detect_leaks=0   # Basilisk does not free everything at exit
 SAN="-g -O1 -fsanitize=address,undefined"
 B=$(mktemp -d) || exit 1
@@ -19,7 +20,7 @@ for arg in "$@"; do
   case $arg in
     -v)    verbose=1 ;;
     nogpu) gpu=0 ;;
-    -*)    sed -n '2,9s/^# \?//p' "$0"; exit 1 ;;
+    -*)    sed -n '2,10s/^# \?//p' "$0"; exit 1 ;;
     *)     only=$arg ;;
   esac
 done
@@ -61,14 +62,26 @@ links() {
     test-tree-links.c nano-vdb.o -o t -lm && ./t $3 $4
 }
 
-# the same, and a Laplacian on the GPU: precision dimension grid level periodic
+# the same, and a Laplacian and boundary() on the GPU: precision dimension grid level periodic
 # tolerance
 laplacian() {
   local P=; [ $1 = float ] && P=-DSINGLE_PRECISION
   gcc -std=c99 -O2 $P -Ddimension=$2 -c nano-vdb.c -o nano-vdb.o &&
   nvcc -arch=sm_86 -O2 $P -Ddimension=$2 -c tree-gpu.cu -o gpu.o &&
+  nvcc -arch=sm_86 -O2 $P -Ddimension=$2 -c test-neighbor.cu -o neighbor.o &&
   $BASILISK/qcc -O2 -Wall $P -DTEST_GPU=1 -disable-dimensions -grid=$3 \
-    test-tree-links.c nano-vdb.o gpu.o -o t -L$(dirname $(which nvcc))/../lib64 \
+    test-tree-links.c nano-vdb.o gpu.o neighbor.o -o t -L$(dirname $(which nvcc))/../lib64 \
+    -lcudart_static -lstdc++ -ldl -lrt -lpthread -lm && ./t $4 $5 $6
+}
+
+# the heat equation on the GPU: precision dimension grid level case steps
+heat() {
+  local P=; [ $1 = float ] && P=-DSINGLE_PRECISION
+  gcc -std=c99 -O2 $P -Ddimension=$2 -c nano-vdb.c -o nano-vdb.o &&
+  nvcc -arch=sm_86 -O2 $P -Ddimension=$2 -c tree-gpu.cu -o gpu.o &&
+  nvcc -arch=sm_86 -O2 $P -Ddimension=$2 -c test-heat.cu -o heat.o &&
+  $BASILISK/qcc -O2 -Wall $P -disable-dimensions -grid=$3 \
+    test-heat.c nano-vdb.o gpu.o heat.o -o t -L$(dirname $(which nvcc))/../lib64 \
     -lcudart_static -lstdc++ -ldl -lrt -lpthread -lm && ./t $4 $5 $6
 }
 
@@ -77,7 +90,7 @@ run() { # name function arguments
   [[ $1 == *"$only"* ]] || return
   local dir=$B/${#names[@]}
   names+=("$1"); shift
-  mkdir $dir && cp *.h *.c *.cu $dir
+  mkdir $dir && cp ../*.h ../*.c ../*.cu ../*.cuh *.c *.cu $dir
   ( cd $dir; "$@" > log 2>&1; echo $? > status ) &
 }
 
@@ -101,6 +114,14 @@ if [ $gpu = 1 ]; then
   run "laplacian 2D, GPU"        laplacian double 2 quadtree 9 0 1e-4
   run "laplacian 3D, GPU"        laplacian double 3 octree 7 3 1e-3
   run "laplacian 3D, GPU, float" laplacian float  3 octree 7 0 1e-3
+  run "laplacian 3D, GPU, walls" laplacian double 3 octree 6 0 1e-2
+  run "laplacian 3D, GPU, x"     laplacian double 3 octree 6 1 1e-2
+  run "heat 2D"                  heat double 2 quadtree 7 0 200
+  run "heat 2D, walls"           heat double 2 quadtree 7 2 200
+  run "heat 3D"                  heat double 3 octree 6 0 100
+  run "heat 3D, periodic all"    heat double 3 octree 6 1 100
+  run "heat 3D, walls"           heat double 3 octree 6 2 100
+  run "heat 3D, float"           heat float  3 octree 6 0 100
 fi
 wait
 

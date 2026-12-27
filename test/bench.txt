@@ -1,0 +1,24 @@
+=== 2026-12-27 03:10  94d310a - tree link graph uplaod and download from GPU - lap (+ uncommitted changes)
+NVIDIA RTX A3000 Laptop GPU, 595.112.07, 11th Gen Intel(R) Core(TM) i9-11950H @ 2.60GHz
+load before: CPU 1.96, GPU 0 %
+
+level 6: 58192 leaves, 103253 cells (ms)
+              GPU float GPU double     CPU x8     CPU x1   double/float  CPU x8/GPU double
+boundary         0.0355     0.0429      0.158      0.744   1.21          3.7
+laplacian        0.0052     0.0214      0.078      0.620   4.12          3.6
+heat-step        0.0501     0.0783      0.309      1.639   1.56          4.0
+
+level 7: 463352 leaves, 665045 cells (ms)
+              GPU float GPU double     CPU x8     CPU x1   double/float  CPU x8/GPU double
+boundary         0.0681     0.0971      2.681      9.547   1.43          27.6
+laplacian        0.0859     0.1416      2.177      7.647   1.65          15.4
+heat-step        0.1885     0.2911      5.881     23.634   1.54          20.2
+
+level 8: 3700992 leaves, 4748117 cells (ms)
+              GPU float GPU double     CPU x8     CPU x1   double/float  CPU x8/GPU double
+boundary         0.2250     0.3560     24.107     66.896   1.58          67.7
+laplacian        0.6436     1.0976     32.874     63.216   1.71          30.0
+heat-step        1.1452     1.9532     89.943    186.758   1.71          46.0
+
+arithmetic only: float 11599, double 187 Gflop/s
+

@@ -3,6 +3,8 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <vector>
 #include "tree-links.h"
 
 #define THREADS 256
@@ -23,6 +25,32 @@ template <typename T> static void upload (T * d, const T * h, int n)
   CUDA (cudaMemcpy (d, h, n*sizeof (T), cudaMemcpyHostToDevice));
 }
 
+static void upload_edges (HyperEdges * d, const HyperEdges * h)
+{
+  if (h->n > d->max) {
+    d->max = h->max;
+    renew (&d->target, d->max);
+    for (int w = 0; w < h->width; w++)
+      renew (&d->source [w], d->max);
+    if (h->side)
+      renew (&d->side, d->max);
+  }
+  d->n = h->n;
+  d->width = h->width;
+  d->run = h->run;
+  memcpy (d->start, h->start, sizeof (h->start));
+  upload (d->target, h->target, h->n);
+  for (int w = 0; w < h->width; w++)
+    upload (d->source [w], h->source [w], h->n);
+  if (h->side)
+    upload (d->side, h->side, h->n);
+}
+
+static int ngroups (const TreeLinks * t)
+{
+  return (t->n - t->start [1])/TREE_NCHILDREN;
+}
+
 void gpu_links_upload (TreeLinks * d, const TreeLinks * h)
 {
   if (h->n > d->max) {
@@ -31,19 +59,33 @@ void gpu_links_upload (TreeLinks * d, const TreeLinks * h)
       renew (&d->nbr [i], d->max);
     renew (&d->parent, d->max);
     renew (&d->child, d->max);
+    for (int i = 0; i < dimension; i++)
+      renew (&d->x [i], d->max);
+    for (int i = 0; i < TREE_NGROUPS; i++)
+      renew (&d->group [i], d->max/TREE_NCHILDREN + 1);
     renew (&d->leaves, d->max);
     renew (&d->flags, d->max);
     renew (&d->level, d->max);
   }
   d->n = h->n;
   d->nleaves = h->nleaves;
-  for (int l = 0; l < TREE_MAX_DEPTH + 2; l++)
+  d->nhalo = h->nhalo;
+  for (int l = 0; l < TREE_MAX_DEPTH + 2; l++) {
     d->start [l] = h->start [l];
+    d->halostart [l] = h->halostart [l];
+  }
   for (int i = 0; i < 2*dimension; i++)
     upload (d->nbr [i], h->nbr [i], h->n);
   upload (d->parent, h->parent, h->n);
   upload (d->child, h->child, h->n);
+  for (int i = 0; i < dimension; i++)
+    upload (d->x [i], h->x [i], h->n);
+  for (int i = 0; i < TREE_NGROUPS; i++)
+    upload (d->group [i], h->group [i], ngroups (h));
   upload (d->leaves, h->leaves, h->nleaves);
+  for (int i = 0; i < TREE_NEDGES; i++)
+    upload_edges (&d->edges [i], &h->edges [i]);
+  d->halo = d->edges [TREE_PROLONGATION].target;
   upload (d->flags, h->flags, h->n);
   upload (d->level, h->level, h->n);
 }
@@ -54,10 +96,64 @@ void gpu_links_free (TreeLinks * d)
     CUDA (cudaFree (d->nbr [i]));
   CUDA (cudaFree (d->parent));
   CUDA (cudaFree (d->child));
+  for (int i = 0; i < dimension; i++)
+    CUDA (cudaFree (d->x [i]));
+  for (int i = 0; i < TREE_NGROUPS; i++)
+    CUDA (cudaFree (d->group [i]));
+  for (int i = 0; i < TREE_NEDGES; i++) {
+    CUDA (cudaFree (d->edges [i].target));
+    for (int w = 0; w < TREE_NCHILDREN; w++)
+      CUDA (cudaFree (d->edges [i].source [w]));
+    CUDA (cudaFree (d->edges [i].side));
+  }
   CUDA (cudaFree (d->leaves));
   CUDA (cudaFree (d->flags));
   CUDA (cudaFree (d->level));
   *d = TreeLinks {};
+}
+
+template <typename T> static int differ (const T * d, const T * h, int n)
+{
+  std::vector<T> a (n);
+  CUDA (cudaMemcpy (a.data(), d, n*sizeof (T), cudaMemcpyDeviceToHost));
+  return memcmp (a.data(), h, n*sizeof (T)) != 0;
+}
+
+static int edges_differ (const HyperEdges * d, const HyperEdges * h)
+{
+  if (d->n != h->n || d->width != h->width || d->run != h->run ||
+      memcmp (d->start, h->start, sizeof (h->start)))
+    return 1;
+  int bad = differ (d->target, h->target, h->n);
+  for (int w = 0; w < h->width; w++)
+    bad += differ (d->source [w], h->source [w], h->n);
+  if (h->side)
+    bad += differ (d->side, h->side, h->n);
+  return bad;
+}
+
+int gpu_links_differ (const TreeLinks * d, const TreeLinks * h)
+{
+  int bad = d->n != h->n || d->nleaves != h->nleaves || d->nhalo != h->nhalo ||
+    memcmp (d->start, h->start, sizeof (h->start)) ||
+    memcmp (d->halostart, h->halostart, sizeof (h->halostart));
+  if (bad)
+    return bad;
+  for (int i = 0; i < 2*dimension; i++)
+    bad += differ (d->nbr [i], h->nbr [i], h->n);
+  for (int i = 0; i < dimension; i++)
+    bad += differ (d->x [i], h->x [i], h->n);
+  for (int i = 0; i < TREE_NGROUPS; i++)
+    bad += differ (d->group [i], h->group [i], ngroups (h));
+  for (int i = 0; i < TREE_NEDGES; i++)
+    bad += edges_differ (&d->edges [i], &h->edges [i]);
+  bad += differ (d->parent, h->parent, h->n);
+  bad += differ (d->child, h->child, h->n);
+  bad += differ (d->flags, h->flags, h->n);
+  bad += differ (d->level, h->level, h->n);
+  bad += differ (d->leaves, h->leaves, h->nleaves);
+  bad += differ (d->halo, h->halo, h->nhalo);
+  return bad;
 }
 
 Real * gpu_field_new (int max)
@@ -106,3 +202,5 @@ void gpu_laplacian (const TreeLinks * d, const Real * p, Real * out, double L0)
   laplacian<<<BLOCKS (d->nleaves), THREADS>>> (*d, p, out, (Real) L0);
   CUDA (cudaGetLastError());
 }
+
+#include "boundary.cuh"

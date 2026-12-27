@@ -1,0 +1,435 @@
+/**
+# Checks the links, the copies of fields and, with -DTEST_GPU, the Laplacian
+
+See test.sh. usage: test-tree-links LEVEL PERIODIC (0: no, 1: x, 3: all) */
+
+#include <float.h>
+#include "utils.h"
+#include "tree-fields.h"
+
+static long checks = 0, failures = 0;
+#define CHECK(cond) do { checks++; if (!(cond) && failures++ < 5)	\
+      printf ("line %d: failed: %s\n", __LINE__, #cond); } while (0)
+
+/* does this id stand for the cell at this address? */
+static bool same (const TreeIds * t, int id, const char * data)
+{
+  return data ? id >= 0 && id < t->n &&
+    tree_cell_data (t->index[id].level, t->index[id].x) == data : id == -1;
+}
+
+static void check_links (const TreeIds * t, const TreeLinks * h)
+{
+  for (int id = 0; id < h->n; id++) {
+    int l = t->index[id].level, x[dimension], first[dimension], up[dimension];
+    for (int d = 0; d < dimension; d++) {
+      x[d] = t->index[id].x[d];
+      first[d] = 2*x[d] - GHOSTS, up[d] = (x[d] + GHOSTS)/2;
+    }
+    CHECK (h->level[id] == l);
+    CHECK (same (t, h->parent[id], tree_cell_data (l - 1, up)));
+    CHECK (same (t, h->child[id], tree_cell_data (l + 1, first)));
+    for (int d = 0; d < dimension; d++)
+      for (int side = 0; side <= 1; side++) {
+	int n = h->nbr[NBR (d, side)][id];
+	x[d] += 2*side - 1;
+	CHECK (same (t, n, tree_cell_data (l, x)));
+	x[d] -= 2*side - 1;
+	if (n >= 0) // and back
+	  CHECK (h->nbr[NBR (d, !side)][n] == id);
+	else
+	  CHECK (!(h->flags[id] & TREE_NODE_LEAF));
+      }
+    if (h->child[id] >= 0)
+      for (int c = 0; c < (1 << dimension); c++)
+	CHECK (h->parent[h->child[id] + c] == id);
+  }
+  CHECK (h->nleaves == grid->n);
+
+  /* the halo list: every halo cell once, and each level in its own range */
+  int nhalo = 0;
+  for (int id = 0; id < h->n; id++)
+    nhalo += (h->flags[id] & TREE_NODE_IS_HALO) != 0;
+  CHECK (h->nhalo == nhalo);
+  CHECK (h->halostart[0] == 0 && h->halostart[TREE_MAX_DEPTH + 1] == nhalo);
+  for (int l = 0; l <= TREE_MAX_DEPTH; l++)
+    for (int e = h->halostart[l]; e < h->halostart[l + 1]; e++) {
+      CHECK (h->flags[h->halo[e]] & TREE_NODE_IS_HALO);
+      CHECK (h->level[h->halo[e]] == l);
+      CHECK (e == 0 || h->halo[e] > h->halo[e - 1]);
+      // its parent is interpolated from cells which must all exist
+      int p = h->parent[h->halo[e]];
+      CHECK (p >= 0 && (h->flags[p] & TREE_NODE_LEAF));
+      for (int d = 0; d < 2*dimension; d++)
+	CHECK (h->nbr[d][p] >= 0);
+    }
+}
+
+/* tree_neighbor() for all the cells and offsets, against Basilisk's tree */
+static void check_neighbors (const TreeIds * t, const TreeLinks * h)
+{
+  int noffset = 1;
+  for (int d = 0; d < dimension; d++)
+    noffset *= 5;
+  for (int id = 0; id < h->n; id++)
+    for (int p = 0; p < noffset; p++) {
+      int o[dimension], x[dimension];
+      for (int d = dimension - 1, q = p; d >= 0; d--, q /= 5) {
+	o[d] = q % 5 - 2;
+	x[d] = t->index[id].x[d] + o[d];
+      }
+      CHECK (same (t, tree_neighbor (h, id, TREE_X (o)),
+		   tree_cell_data (t->index[id].level, x)));
+    }
+}
+
+/* Fills all the cells from the leaves with the hyperedges, on the CPU: the
+   same as gpu_boundary() */
+static void apply_edges (const TreeLinks * h, Real * f, const TreeBC * bc)
+{
+  const HyperEdges * r = &h->edges[TREE_RESTRICTION];
+  const HyperEdges * p = &h->edges[TREE_PROLONGATION];
+  const HyperEdges * b = &h->edges[TREE_BOUNDARY];
+  for (int l = TREE_MAX_DEPTH; l >= 0; l--)
+    for (int e = r->start[l]; e < r->start[l + 1]; e++) {
+      double sum = 0.;
+      for (int w = 0; w < r->width; w++)
+	for (int c = 0; c < r->run; c++)
+	  sum += f[r->source[w][e] + c];
+      f[r->target[e]] = sum/(r->width*r->run);
+    }
+  for (int l = 0; l <= TREE_MAX_DEPTH; l++) {
+    for (int e = p->start[l]; e < p->start[l + 1]; e++) {
+      double sum = 0.;
+      for (int w = 0; w < p->width; w++) {
+	double weight = 1.;
+	for (int d = 0; d < dimension; d++)
+	  weight *= w & (1 << d) ? 0.25 : 0.75;
+	sum += weight*f[p->source[w][e]];
+      }
+      f[p->target[e]] = sum;
+    }
+    for (int e = b->start[l]; e < b->start[l + 1]; e++) {
+      double s = f[b->source[0][e]], sum = s;
+      for (int side = 0; side < 2*dimension; side++)
+	if (b->side[e] & (1 << side))
+	  sum += bc[side].a*s + bc[side].b + bc[side].c*L0/(1 << l) - s;
+      f[b->target[e]] = sum;
+    }
+  }
+}
+
+/* what the edges give must be what Basilisk's boundary() gives */
+static void check_edges (TreeIds * t, const TreeLinks * h, scalar p,
+			 scalar mark, const TreeBC * bc)
+{
+  // marks the ghost cells which Basilisk fills
+  reset ({mark}, 0.);
+  for (int l = 0; l <= depth(); l++)
+    foreach_boundary_level (l)
+      mark[] = 1.;
+  const Real * m = tree_field_get (t, mark);
+
+  boundary ({p});
+  const Real * f = tree_field_get (t, p);
+  Real * g = (Real *) malloc (h->n*sizeof (Real));
+  int * written = (int *) calloc (h->n, sizeof (int));
+  for (int id = 0; id < h->n; id++) // nothing but the leaves is known
+    g[id] = h->flags[id] & TREE_NODE_LEAF ? f[id] : 1e30;
+  apply_edges (h, g, bc);
+
+  for (int k = 0; k < TREE_NEDGES; k++) {
+    const HyperEdges * a = &h->edges[k];
+    CHECK (a->start[0] == 0 && a->start[TREE_MAX_DEPTH + 1] == a->n);
+    for (int l = 0; l <= TREE_MAX_DEPTH; l++)
+      for (int e = a->start[l]; e < a->start[l + 1]; e++) {
+	CHECK (h->level[a->target[e]] == l);
+	written[a->target[e]]++;
+	for (int w = 0; w < a->width; w++)
+	  CHECK (a->source[w][e] >= 0 && a->source[w][e] + a->run <= h->n);
+      }
+  }
+  double eps = sizeof (Real) == 4 ? 1e-5 : 1e-13;
+  long nghost = 0;
+  for (int id = 0; id < h->n; id++) {
+    bool ghost = h->flags[id] & TREE_NODE_IS_BOUNDARY;
+    bool leaf = h->flags[id] & TREE_NODE_LEAF;
+    // each cell has one edge, except leaves and ghost cells which are too far
+    CHECK (ghost ? written[id] <= 1 : written[id] == !leaf);
+    if (!ghost || m[id] == 1.) {
+      CHECK (written[id] == !leaf);
+      CHECK (fabs (g[id] - f[id]) <= eps*(1. + fabs (f[id])));
+      nghost += ghost;
+    }
+  }
+  CHECK (h->halo == h->edges[TREE_PROLONGATION].target);
+  free (g);
+  free (written);
+  printf ("  edges: %d restriction, %d prolongation, %d boundary "
+	  "(%ld used by Basilisk)\n", h->edges[TREE_RESTRICTION].n,
+	  h->edges[TREE_PROLONGATION].n, h->edges[TREE_BOUNDARY].n, nghost);
+}
+
+/* the indices, through the coordinates given by Basilisk */
+static void check_coordinates (TreeIds * t, const TreeLinks * h, scalar s)
+{
+  double origin[] = {X0, Y0, Z0};
+  for (int d = 0; d < dimension; d++) {
+    foreach (serial) {
+      double o[] = {x, y, z};
+      s[] = o[d];
+    }
+    const Real * f = tree_field_get (t, s);
+    for (int e = 0; e < h->nleaves; e++) {
+      int id = h->leaves[e];
+      double Delta = L0/(1 << h->level[id]);
+      CHECK (f[id] == (Real) ((h->x[d][id] - GHOST + 0.5)*Delta + origin[d]));
+    }
+    for (int id = 0; id < h->n; id++)
+      CHECK (h->x[d][id] == t->index[id].x[d]);
+  }
+}
+
+/* the flags against Basilisk's own lists: marks each list in a field */
+static void check_flags (TreeIds * t, const TreeLinks * h, scalar mark)
+{
+  reset ({mark}, 0.);
+  foreach (serial)
+    mark[] = 1.;
+  for (int l = 0; l < depth(); l++)
+    foreach_halo (prolongation, l)
+      foreach_child()
+        if (!is_boundary (cell))
+	  mark[] = 2.;
+  const Real * f = tree_field_get (t, mark);
+  for (int id = 0; id < h->n; id++) {
+    CHECK (((h->flags[id] & TREE_NODE_LEAF) != 0) == (f[id] == 1.));
+    CHECK (((h->flags[id] & TREE_NODE_IS_HALO) != 0) == (f[id] == 2.));
+  }
+}
+
+/* Reads the cells directly: a foreach() would first refill the halo and
+   ghost cells of `copy`, and hide what tree_field_set() wrote there. */
+static void check_copy (TreeIds * t, scalar p, scalar copy)
+{
+  const Real * f = tree_field_get (t, p);
+  Real * g = nvdb_new_scalar (&t->lookup, copy.i);
+  memcpy (g, f, t->n*sizeof (Real));
+  reset ({copy}, -1.);
+  tree_field_set (t, copy);
+  long nonzero = 0;
+  for (int id = 0; id < t->n; id++) {
+    char * c = tree_cell_data (t->index[id].level, t->index[id].x);
+    real * data = (real *) (c + sizeof (Cell));
+    CHECK (data[copy.i] == (Real) data[p.i]);
+    nonzero += f[id] != 0.;
+  }
+  CHECK (nonzero > t->n/10);
+}
+
+#if TEST_GPU
+/* test-neighbor.cu */
+int gpu_neighbor_errors (const TreeLinks * d, const TreeLinks * h);
+int gpu_neighbor_bench (const TreeLinks * d, const Real * p, const Real * lap,
+			double L0);
+
+static void check_laplacian (TreeIds * t, const TreeLinks * h, TreeLinks * d,
+			     scalar p, scalar lap)
+{
+  timer tm = timer_start();
+  gpu_links_upload (d, h);
+  gpu_wait();
+  double upload = timer_elapsed (tm);
+  CHECK (gpu_links_differ (d, h) == 0);
+  CHECK (gpu_neighbor_errors (d, h) == 0);
+
+  Real * dp = gpu_field_new (d->max), * dlap = gpu_field_new (d->max);
+  gpu_field_upload (dp, tree_field_get (t, p), t->n);
+  const int repeat = 200;
+  gpu_laplacian (d, dp, dlap, L0);
+  gpu_wait();
+  tm = timer_start();
+  for (int i = 0; i < repeat; i++)
+    gpu_laplacian (d, dp, dlap, L0);
+  gpu_wait();
+  double gpu = timer_elapsed (tm)/repeat;
+
+  Real * f = nvdb_new_scalar (&t->lookup, lap.i);
+  gpu_field_download (f, dlap, t->n);
+  for (int id = 0; id < t->n; id++) // only leaves must be written
+    CHECK ((h->flags[id] & TREE_NODE_LEAF) || f[id] == 0.);
+  tree_field_set (t, lap);
+
+  scalar ref[];
+  tm = timer_start();
+  foreach (serial) {
+    double sum = 0.;
+    foreach_dimension()
+      sum += p[1] + p[-1];
+    ref[] = (sum - 2.*dimension*p[])/sq(Delta);
+  }
+  double cpu = timer_elapsed (tm);
+
+  double eps = sizeof (Real) == 4 ? FLT_EPSILON : DBL_EPSILON, emax = 0., big = 0.;
+  foreach (serial) {
+    // rounding: a few eps times the largest term
+    double scale = 4.*dimension*1.5/sq(Delta), e = fabs (lap[] - ref[])/scale;
+    CHECK (e <= 4.*eps);
+    emax = max(emax, e), big = max(big, fabs (ref[]));
+  }
+  CHECK (big > 1.);
+  printf ("  %d leaves, %d halo, %d cells: laplacian GPU %.3f ms, CPU (1 core) %.2f ms, "
+	  "upload of links %.1f ms, error/eps %.2f\n",
+	  h->nleaves, h->nhalo, h->n, 1e3*gpu, 1e3*cpu, 1e3*upload, emax/eps);
+  CHECK (gpu_neighbor_bench (d, dp, dlap, L0) == 0);
+  gpu_field_free (dp);
+  gpu_field_free (dlap);
+}
+#endif
+
+#if TEST_GPU
+/* The card gets only the leaves, and must find all the other cells. */
+static void check_gpu_boundary (TreeIds * t, const TreeLinks * h,
+				const TreeLinks * d, scalar p, scalar mark,
+				const TreeBC * bc)
+{
+  reset ({mark}, 0.);
+  for (int l = 0; l <= depth(); l++)
+    foreach_boundary_level (l)
+      mark[] = 1.;
+  const Real * m = tree_field_get (t, mark);
+  boundary ({p});
+  const Real * f = tree_field_get (t, p);
+  Real * g = (Real *) malloc (h->n*sizeof (Real));
+  for (int id = 0; id < h->n; id++)
+    g[id] = h->flags[id] & TREE_NODE_LEAF ? f[id] : 1e30;
+
+  Real * dp = gpu_field_new (d->max);
+  gpu_field_upload (dp, g, h->n);
+  gpu_boundary (d, dp, bc, L0);
+  gpu_field_download (g, dp, h->n);
+
+  double eps = sizeof (Real) == 4 ? 1e-5 : 1e-13, emax = 0.;
+  long far = 0;
+  for (int id = 0; id < h->n; id++) {
+    if (h->flags[id] & TREE_NODE_LEAF)
+      CHECK (g[id] == f[id]); // untouched
+    else if (!(h->flags[id] & TREE_NODE_IS_BOUNDARY) || m[id] == 1.) {
+      double e = fabs (g[id] - f[id])/(1. + fabs (f[id]));
+      CHECK (e <= eps);
+      emax = max(emax, e);
+    }
+    else { // ghost cells which are too far: not written
+      far++;
+      CHECK (g[id] == (Real) 1e30);
+    }
+  }
+
+  /* again, from its own result: nothing must change */
+  Real * g2 = (Real *) malloc (h->n*sizeof (Real));
+  gpu_boundary (d, dp, bc, L0);
+  gpu_field_download (g2, dp, h->n);
+  CHECK (!memcmp (g, g2, h->n*sizeof (Real)));
+
+  const int repeat = 100;
+  gpu_wait();
+  timer tm = timer_start();
+  for (int i = 0; i < repeat; i++)
+    gpu_boundary (d, dp, bc, L0);
+  gpu_wait();
+  double gpu = timer_elapsed (tm)/repeat;
+  tm = timer_start();
+  for (int i = 0; i < 5; i++)
+    boundary_level ({p}, -1);
+  double cpu = timer_elapsed (tm)/5;
+  printf ("  boundary: GPU %.3f ms, CPU (1 core) %.2f ms, error %.1e, "
+	  "%ld ghost cells too far\n", 1e3*gpu, 1e3*cpu, emax, far);
+  gpu_field_free (dp);
+  free (g);
+  free (g2);
+}
+#endif
+
+static double ring (double x, double y, double z)
+{
+  double r = sqrt (x*x + y*y) - 1.;
+  return exp (-(r*r + z*z)/sq(0.3));
+}
+
+int main (int argc, char * argv[])
+{
+  int maxlevel = argc > 1 ? atoi (argv[1]) : 5;
+  int periodic = argc > 2 ? atoi (argv[2]) : 0;
+  double tolerance = argc > 3 ? atof (argv[3]) : 1e-2;
+  L0 = 8.;
+  origin (-L0/2., -L0/2., -L0/2.);
+  if (periodic)
+    periodic (right);
+#if dimension > 1
+  if (periodic > 1)
+    periodic (top);
+#endif
+#if dimension > 2
+  if (periodic > 1)
+    periodic (front);
+#endif
+  TreeIds t = {0};
+  TreeLinks h = {0};
+#if TEST_GPU
+  TreeLinks d = {0};
+#endif
+
+  init_grid (1);
+  tree_ids_update (&t);
+  tree_links_update (&h, &t);
+  check_links (&t, &h);
+  check_neighbors (&t, &h);
+
+  init_grid (16);
+  scalar p[], tmp[];
+  TreeBC bc[6];
+  for (int b = 0; b < 6; b++)
+    bc[b] = tree_neumann (0.); // symmetry
+  if (!periodic) { // different on all the sides, to tell them apart
+    p[right] = dirichlet (3.);    bc[0] = tree_dirichlet (3.);
+    p[left] = neumann (5.);       bc[1] = tree_neumann (5.);
+#if dimension > 1
+    p[top] = dirichlet (-7.);     bc[2] = tree_dirichlet (-7.);
+    p[bottom] = neumann (11.);    bc[3] = tree_neumann (11.);
+#endif
+#if dimension > 2
+    p[front] = dirichlet (13.);   bc[4] = tree_dirichlet (13.);
+    p[back] = neumann (-17.);     bc[5] = tree_neumann (-17.);
+#endif
+  }
+  for (int n = 0; n < 3; n++) { // the ring moves across the box side
+    double shift = 1.9*n;
+    for (int l = 0; l < maxlevel; l++) {
+      foreach()
+	p[] = ring (x - shift, y, z);
+      adapt_wavelet ({p}, (double[]){tolerance}, maxlevel, 2);
+    }
+    boundary ({p});
+    tree_ids_update (&t);
+    timer tm = timer_start();
+    tree_links_update (&h, &t);
+    printf ("  links of %d cells: %.1f ms\n", h.n, 1e3*timer_elapsed (tm));
+    check_links (&t, &h);
+    check_neighbors (&t, &h);
+    check_edges (&t, &h, p, tmp, bc);
+    check_flags (&t, &h, tmp);
+    check_coordinates (&t, &h, tmp);
+    check_copy (&t, p, tmp);
+#if TEST_GPU
+    check_laplacian (&t, &h, &d, p, tmp);
+    check_gpu_boundary (&t, &h, &d, p, tmp, bc);
+#endif
+  }
+#if TEST_GPU
+  gpu_links_free (&d);
+#endif
+  tree_links_free (&h);
+  tree_ids_free (&t);
+  printf ("%ld checks, %ld failures\n", checks, failures);
+  return failures > 0;
+}

@@ -15,21 +15,191 @@ Real * a = tree_field_get (&t, p);
 #include "tree-ids.h"
 #include "tree-links.h"
 
+#define NEW(p, type) p = (type *) realloc (p, h->max*sizeof (type)); assert (p)
+
 static void tree_links_alloc (TreeLinks * h, int n)
 {
   if (n <= h->max)
     return;
   h->max = n + n/4;
-#define NEW(p, type) p = (type *) realloc (p, h->max*sizeof (type)); assert (p)
+  for (int d = 0; d < TREE_NGROUPS; d++) {
+    // the siblings share one entry
+    h->group[d] = (int *) realloc (h->group[d],
+				   (h->max/TREE_NCHILDREN + 1)*sizeof (int));
+    assert (h->group[d]);
+  }
   for (int d = 0; d < 2*dimension; d++) {
     NEW (h->nbr[d], int);
+  }
+  for (int d = 0; d < dimension; d++) {
+    NEW (h->x[d], uint16_t);
   }
   NEW (h->parent, int);
   NEW (h->child, int);
   NEW (h->leaves, int);
   NEW (h->flags, uint8_t);
   NEW (h->level, uint8_t);
+}
+
+/* empties a cache, with room for n edges */
+static void hyperedges_init (HyperEdges * h, int n, int width, int run,
+			     bool side)
+{
+  h->n = 0, h->width = width, h->run = run;
+  if (n <= h->max)
+    return;
+  h->max = n + n/4;
+  NEW (h->target, int);
+  for (int w = 0; w < width; w++) {
+    NEW (h->source[w], int);
+  }
+  if (side) {
+    NEW (h->side, uint8_t);
+  }
+}
 #undef NEW
+
+static void hyperedges_free (HyperEdges * h)
+{
+  free (h->target);
+  for (int w = 0; w < TREE_NCHILDREN; w++)
+    free (h->source[w]);
+  free (h->side);
+}
+
+/**
+The groups of siblings around each group. */
+
+static void tree_groups_update (TreeLinks * h, const TreeIds * t)
+{
+  int ngroup = (t->n - t->start[1])/TREE_NCHILDREN;
+  for (int g = 0; g < ngroup; g++) {
+    const TreeCell * c = &t->index[t->start[1] + g*TREE_NCHILDREN];
+    for (int dir = 0; dir < TREE_NGROUPS; dir++) {
+      int y[dimension];
+      for (int d = dimension - 1, q = dir; d >= 0; d--, q /= 3)
+	y[d] = c->x[d] + 2*(q % 3 - 1);
+      h->group[dir][g] = nvdb_get (&t->lookup, c->level, TREE_X (y));
+    }
+  }
+}
+
+/**
+The cell inside the domain used by the ghost cell `id`, or -1 if none is
+close enough, and the sides crossed. This follows `box_boundary_level()` in
+[grid/tree.h](/src/grid/tree.h): first along the axes, then diagonals.
+
+`mask()` is not supported: a side must be one of those of the box. */
+
+static bool tree_is_inside (const TreeLinks * h, int id)
+{
+  return id >= 0 && !(h->flags[id] & TREE_NODE_IS_BOUNDARY);
+}
+
+/* moves by o, without the axes which are not in `axes` */
+static int tree_move (const TreeLinks * h, int id, const int * o, int axes)
+{
+  int m[3] = {0};
+  for (int d = 0; d < dimension; d++)
+    m[d] = axes & (1 << d) ? o[d] : 0;
+  return tree_neighbor (h, id, TREE_X (m));
+}
+
+static int tree_side (const TreeIds * t, int id)
+{
+  Cell c = *((Cell *) tree_cell_data (t->index[id].level, t->index[id].x));
+  int b = bid (c);
+  assert (b >= 0 && b < 2*dimension);
+  return 1 << b;
+}
+
+static int tree_ghost_source (const TreeLinks * h, const TreeIds * t,
+			      int id, uint8_t * side)
+{
+  for (int naxes = 1; naxes <= dimension; naxes++)
+    for (int k = 1; k <= BGHOSTS; k++)
+      for (int axes = 1; axes < (1 << dimension); axes++)
+	if (__builtin_popcount (axes) == naxes)
+	  for (int signs = 0; signs < (1 << dimension); signs++) {
+	    if (signs & ~axes)
+	      continue; // the sign of an axis which is not used
+	    int o[dimension];
+	    for (int d = 0; d < dimension; d++)
+	      o[d] = signs & (1 << d) ? k : - k;
+	    int source = tree_move (h, id, o, axes);
+	    if (!tree_is_inside (h, source))
+	      continue;
+	    *side = 0;
+	    if (naxes == 1)
+	      *side = tree_side (t, id);
+	    else
+	      // seen from the source, the ghost cells one axis away from id
+	      for (int d = 0; d < dimension; d++)
+		if (axes & (1 << d)) {
+		  int g = tree_move (h, id, o, axes & ~(1 << d));
+		  if (g < 0 || tree_is_inside (h, g)) {
+		    *side = 0;
+		    break;
+		  }
+		  *side |= tree_side (t, g);
+		}
+	    if (*side)
+	      return source;
+	  }
+  return -1;
+}
+
+/**
+Fills the hyperedges. The links must be up to date. */
+
+static void tree_edges_update (TreeLinks * h, const TreeIds * t)
+{
+  int nhalo = 0, nghost = 0;
+  for (int id = 0; id < h->n; id++) {
+    nhalo += (h->flags[id] & TREE_NODE_IS_HALO) != 0;
+    nghost += (h->flags[id] & TREE_NODE_IS_BOUNDARY) != 0;
+  }
+  HyperEdges * r = &h->edges[TREE_RESTRICTION];
+  HyperEdges * p = &h->edges[TREE_PROLONGATION];
+  HyperEdges * b = &h->edges[TREE_BOUNDARY];
+  hyperedges_init (r, h->n - h->nleaves - nhalo - nghost, 1, TREE_NCHILDREN,
+		   false);
+  hyperedges_init (p, nhalo, TREE_NCHILDREN, 1, false);
+  hyperedges_init (b, nghost, 1, 1, true);
+
+  for (int l = 0; l <= TREE_MAX_DEPTH; l++) {
+    r->start[l] = r->n, p->start[l] = p->n, b->start[l] = b->n;
+    for (int id = h->start[l]; id < h->start[l + 1]; id++)
+      if (h->flags[id] & TREE_NODE_IS_BOUNDARY) {
+	uint8_t side;
+	int source = tree_ghost_source (h, t, id, &side);
+	if (source >= 0) { // the others are too far: they are never used
+	  b->target[b->n] = id;
+	  b->source[0][b->n] = source;
+	  b->side[b->n++] = side;
+	}
+      }
+      else if (h->flags[id] & TREE_NODE_IS_HALO) {
+	int parent = h->parent[id], o[dimension];
+	for (int d = 0; d < dimension; d++)
+	  o[d] = h->x[d][id] & 1 ? 1 : -1; // which half of the parent
+	for (int w = 0; w < TREE_NCHILDREN; w++)
+	  p->source[w][p->n] = tree_move (h, parent, o, w);
+	p->target[p->n++] = id;
+      }
+      else if (!(h->flags[id] & TREE_NODE_LEAF)) {
+	r->target[r->n] = id;
+	r->source[0][r->n++] = h->child[id];
+      }
+  }
+  r->start[TREE_MAX_DEPTH + 1] = r->n;
+  p->start[TREE_MAX_DEPTH + 1] = p->n;
+  b->start[TREE_MAX_DEPTH + 1] = b->n;
+
+  h->halo = p->target; // the same list, not a copy
+  h->nhalo = p->n;
+  for (int l = 0; l < TREE_MAX_DEPTH + 2; l++)
+    h->halostart[l] = p->start[l];
 }
 
 /**
@@ -80,13 +250,24 @@ void tree_links_update (TreeLinks * h, const TreeIds * t)
       flags |= TREE_NODE_HAS_CHILDREN;
     h->flags[id] = flags;
     h->level[id] = l;
+    for (int d = 0; d < dimension; d++)
+      h->x[d][id] = x[d];
   }
+
+  tree_groups_update (h, t);
+  tree_edges_update (h, t);
 }
 
 void tree_links_free (TreeLinks * h)
 {
   for (int d = 0; d < 2*dimension; d++)
     free (h->nbr[d]);
+  for (int d = 0; d < dimension; d++)
+    free (h->x[d]);
+  for (int d = 0; d < TREE_NGROUPS; d++)
+    free (h->group[d]);
+  for (int k = 0; k < TREE_NEDGES; k++) // this frees h->halo
+    hyperedges_free (&h->edges[k]);
   free (h->parent);
   free (h->child);
   free (h->leaves);

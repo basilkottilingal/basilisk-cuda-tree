@@ -1,6 +1,6 @@
 /* Compares the lookup with plain dense arrays.
    for d in 1 2 3; do gcc -std=c99 -g -O1 -Wall -Wextra -Ddimension=$d \
-     -fsanitize=address,undefined test-nano-vdb.c nano-vdb.c -o test && ./test; done */
+     -fsanitize=address,undefined -I.. test-nano-vdb.c ../nano-vdb.c -o /tmp/t && /tmp/t; done */
 #include <stdio.h>
 #include <stdlib.h>
 #include "nano-vdb.h"

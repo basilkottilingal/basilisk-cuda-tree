@@ -21,6 +21,9 @@ modified qcc would write it from the text of the loop.
     }
   };
 
+The geometry (Delta) is in Real. foreach_leaf<float> (...), and the same for the
+others, gives it in float: the body then takes a PointOf<float>.
+
 To be included by tree-gpu.cu. */
 
 #ifndef _LOOPS_CUH_
@@ -33,10 +36,10 @@ To be included by tree-gpu.cu. */
 /**
 What the body knows about its cell. */
 
-struct Point {
+template <typename T> struct PointOf {
   const TreeLinks * t;
   int id, level;
-  Real Delta;
+  T Delta;
   /* neighbours along axis d: a[-1] is a [p.left (0)] */
   __device__ int left  (int d) const { return tree_beside (t, id, d, 0); }
   __device__ int right (int d) const { return tree_beside (t, id, d, 1); }
@@ -46,6 +49,8 @@ struct Point {
   __device__ int half (int d) const { return tree_half (id, d); }
 };
 
+typedef PointOf<Real> Point;
+
 /**
 The cells of a loop: one list of ids and then another one. */
 
@@ -54,50 +59,50 @@ struct CellRange {
   const int * second; int nsecond;
 };
 
-template <class Body>
-__global__ void loop (TreeLinks t, CellRange r, Real L0, Body body)
+template <typename T, class Body>
+__global__ void loop (TreeLinks t, CellRange r, T L0, Body body)
 {
   int i = blockIdx.x*blockDim.x + threadIdx.x;
   if (i < r.nfirst + r.nsecond) {
     int id = i < r.nfirst ? r.first [i] : r.second [i - r.nfirst];
     int l = tree_level (&t, id);
-    Point p = { &t, id, l, L0/(1 << l) };
+    PointOf<T> p = { &t, id, l, L0/(1 << l) };
     body (p);
   }
 }
 
-template <class Body>
+template <typename T, class Body>
 static void launch (const TreeLinks * d, CellRange r, double L0, Body body)
 {
   int n = r.nfirst + r.nsecond;
   if (n > 0)
-    loop<<<BLOCKS (n), THREADS>>> (*d, r, (Real) L0, body);
+    loop<<<BLOCKS (n), THREADS>>> (*d, r, (T) L0, body);
   CUDA (cudaGetLastError());
 }
 
-template <class Body>
+template <typename T = Real, class Body>
 static void foreach_leaf (const TreeLinks * d, double L0, Body body)
 {
-  launch (d, CellRange { d->leaves, d->nleaves, NULL, 0 }, L0, body);
+  launch<T> (d, CellRange { d->leaves, d->nleaves, NULL, 0 }, L0, body);
 }
 
 /* the cells of level l: leaves and refined cells, without halo and ghosts */
-template <class Body>
+template <typename T = Real, class Body>
 static void foreach_level (const TreeLinks * d, int l, double L0, Body body)
 {
   int start = d->activestart [l];
-  launch (d, CellRange { d->active + start, d->activestart [l + 1] - start,
-                         NULL, 0 }, L0, body);
+  launch<T> (d, CellRange { d->active + start, d->activestart [l + 1] - start,
+                            NULL, 0 }, L0, body);
 }
 
 /* the same, and the leaves of the coarser levels: they cover the domain */
-template <class Body>
+template <typename T = Real, class Body>
 static void foreach_level_or_leaf (const TreeLinks * d, int l, double L0,
                                    Body body)
 {
   int start = d->activestart [l];
-  launch (d, CellRange { d->active + start, d->activestart [l + 1] - start,
-                         d->leaves, d->leafstart [l] }, L0, body);
+  launch<T> (d, CellRange { d->active + start, d->activestart [l + 1] - start,
+                            d->leaves, d->leafstart [l] }, L0, body);
 }
 
 /**
@@ -111,23 +116,24 @@ of the blocks. */
 #define REDUCE_BLOCKS 64
 
 struct Max {
-  __host__ __device__ static Real combine (Real a, Real b)
+  template <typename T> __host__ __device__ static T combine (T a, T b)
   { return a > b ? a : b; }
-  __device__ static Real value (Real a) { return a < 0 ? -a : a; }
+  template <typename T> __device__ static T value (T a)
+  { return a < 0 ? -a : a; }
 };
 
 struct Sum {
-  __host__ __device__ static Real combine (Real a, Real b) { return a + b; }
-  __device__ static Real value (Real a) { return a; }
+  template <typename T> __host__ __device__ static T combine (T a, T b)
+  { return a + b; }
+  template <typename T> __device__ static T value (T a) { return a; }
 };
 
-template <class Op>
-__global__ void reduce_kernel (const int * leaves, int n, const Real * f,
-                               Real * out)
+template <class Op, typename T>
+__global__ void reduce_kernel (const int * leaves, int n, const T * f, T * out)
 {
-  __shared__ Real v [THREADS];
+  __shared__ T v [THREADS];
   int me = threadIdx.x;
-  Real r = 0;
+  T r = 0;
   for (int i = blockIdx.x*THREADS + me; i < n; i += REDUCE_BLOCKS*THREADS)
     r = Op::combine (r, Op::value (f [leaves [i]]));
   v [me] = r;
@@ -140,10 +146,10 @@ __global__ void reduce_kernel (const int * leaves, int n, const Real * f,
     out [blockIdx.x] = v [0];
 }
 
-template <class Op>
-static double reduce (const TreeLinks * d, const Real * f)
+template <class Op, typename T>
+static double reduce (const TreeLinks * d, const T * f)
 {
-  Real * out, h [REDUCE_BLOCKS], r = 0;
+  T * out, h [REDUCE_BLOCKS], r = 0;
   CUDA (cudaMalloc (&out, sizeof (h)));
   reduce_kernel<Op><<<REDUCE_BLOCKS, THREADS>>> (d->leaves, d->nleaves, f, out);
   CUDA (cudaMemcpy (h, out, sizeof (h), cudaMemcpyDeviceToHost));
@@ -154,12 +160,14 @@ static double reduce (const TreeLinks * d, const Real * f)
 }
 
 /* the maximum of |f|, and the sum of f */
-static double reduce_max (const TreeLinks * d, const Real * f)
+template <typename T>
+static double reduce_max (const TreeLinks * d, const T * f)
 {
   return reduce<Max> (d, f);
 }
 
-static double reduce_sum (const TreeLinks * d, const Real * f)
+template <typename T>
+static double reduce_sum (const TreeLinks * d, const T * f)
 {
   return reduce<Sum> (d, f);
 }
@@ -178,22 +186,35 @@ static int tree_depth (const TreeLinks * d)
   return l;
 }
 
+template <typename T>
+static void boundary_level (const TreeLinks * d, T * p, const TreeBC * bc,
+                            double L0, int l)
+{
+  for (int i = l - 1; i >= 0; i--)
+    restriction_level (d, p, i);
+  ghosts_level (d, p, bc, L0, 0);
+  for (int i = 1; i <= l; i++) {
+    prolongation_level (d, p, i);
+    ghosts_level (d, p, bc, L0, i);
+  }
+}
+
+template <typename T>
+static void restriction_all (const TreeLinks * d, T * p)
+{
+  for (int l = tree_depth (d) - 1; l >= 0; l--)
+    restriction_level (d, p, l);
+}
+
 void gpu_boundary_level (const TreeLinks * d, Real * p, const TreeBC * bc,
                          double L0, int l)
 {
-  for (int i = l - 1; i >= 0; i--)
-    gpu_restriction_level (d, p, i);
-  gpu_ghosts_level (d, p, bc, L0, 0);
-  for (int i = 1; i <= l; i++) {
-    gpu_prolongation_level (d, p, i);
-    gpu_ghosts_level (d, p, bc, L0, i);
-  }
+  boundary_level (d, p, bc, L0, l);
 }
 
 void gpu_restriction (const TreeLinks * d, Real * p)
 {
-  for (int l = tree_depth (d) - 1; l >= 0; l--)
-    gpu_restriction_level (d, p, l);
+  restriction_all (d, p);
 }
 
 #endif

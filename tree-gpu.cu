@@ -209,3 +209,4 @@ void gpu_laplacian (const TreeLinks * d, const Real * p, Real * out, double L0)
 #include "faces.cuh"
 #include "loops.cuh"
 #include "poisson.cuh"
+#include "poisson-mixed.cuh"

@@ -314,6 +314,11 @@
                              const TreeBC * bc, double lambda,
                              double tolerance, int nrelax, double L0);
 
+  /* The same, with the correction in single precision (poisson-mixed.cuh) */
+  TreeMgStats gpu_poisson_mixed (const TreeLinks * d, Real * a, const Real * b,
+                                 const TreeBC * bc, double lambda,
+                                 double tolerance, int nrelax, double L0);
+
   void   gpu_wait           (void);
 
   #ifdef __cplusplus

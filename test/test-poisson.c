@@ -152,6 +152,35 @@ int main (int argc, char * argv[])
   if (test != 2 && maxlevel >= 6) // coarser meshes are not accurate enough
     CHECK (error < 0.05);
 
+  /**
+  In mixed precision. The correction is only roughly the same, so the number of
+  iterations can change by one, but the residual must become as small. With a
+  residual below the tolerance on both sides, the solutions differ by at most
+  about L0^2*tolerance. In a periodic box they can also differ by a constant. */
+
+  Real * dm = gpu_field_new (d.max), * q = (Real *) malloc (t.n*sizeof (Real));
+  TreeMgStats x = gpu_poisson_mixed (&d, dm, db, bc, lambda, tolerance, 4, L0);
+  gpu_field_download (q, dm, t.n);
+  double mean = 0., mixed = 0.;
+  if (test == 1) {
+    for (int i = 0; i < h.nleaves; i++) {
+      int id = h.leaves[i];
+      mean += (q[id] - r[id])*pow (L0/(1 << tree_level (&h, id)), dimension);
+    }
+    mean /= v;
+  }
+  for (int i = 0; i < h.nleaves; i++) {
+    int id = h.leaves[i];
+    mixed = max(mixed, fabs (q[id] - r[id] - mean));
+  }
+  printf ("  mixed: %d iterations, residual %.6e -> %.6e, nrelax %d, "
+	  "difference %.1e\n", x.i, x.resb, x.resa, x.nrelax, mixed);
+  CHECK (x.resa <= tolerance && abs (x.i - s.i) <= 1);
+  CHECK (fabs (x.resb - s.resb) <= 1e-6*s.resb);
+  CHECK (mixed <= sq(L0)*tolerance);
+  free (q);
+  gpu_field_free (dm);
+
   free (r);
   gpu_field_free (da);
   gpu_field_free (db);

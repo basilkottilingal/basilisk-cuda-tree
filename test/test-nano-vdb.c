@@ -39,6 +39,32 @@ static void compare (const NanoVDB * m) {
   }
 }
 
+/* The nodes of one kind: their counters, and the list of the free ones, which
+   must be empty. Returns the number of nodes in use */
+static int check_nodes (const int * pool, int n, const NodeList * list, int slots) {
+  char * isfree = calloc (n + 1, 1);
+  int nfree = 0;
+  for (int i = list->free; i && nfree <= n; i = list->count [i - 1]) {
+    CHECK (i <= n && !isfree [i - 1], 1);
+    isfree [i - 1] = 1, nfree++;
+  }
+  CHECK (nfree, list->nfree);
+  for (int i = 0; i < n; i++) {
+    int used = 0;
+    for (int s = 0; s < slots; s++)
+      used += pool [(size_t) i*slots + s] != NVDB_NONE;
+    CHECK (used, isfree [i] ? 0 : list->count [i]);
+    CHECK (used == 0, isfree [i]);                    /* no empty node is kept */
+  }
+  free (isfree);
+  return n - nfree;
+}
+
+static int nodes (const NanoVDB * m) {
+  return check_nodes (m->middle, m->nmiddle, &m->middles, NVDB_MIDDLE_SLOTS) +
+    check_nodes (m->leaf, m->nleaf, &m->leaves, NVDB_LEAF_SLOTS);
+}
+
 /* one cell in `every`, clustered or not; ids differ between calls */
 static void fill (NanoVDB * m, int every, int id) {
   for (int l = 0; l <= LMAX; l++) {
@@ -74,7 +100,62 @@ int main() {
       ref [l][p] = NVDB_NONE;
     }
   }
+  compare (&m); nodes (&m);
+
+  int next = 2000000;                      /* add, replace and remove, mixed */
+  for (int r = 0; r < 4; r++) {
+    for (int n = 0; n < 200000; n++) {
+      int l = rand() % (LMAX + 1), w = nvdb_width (l); (void) w;
+      int p = rand() % cells (l);
+      if (r % 2 ? rand() % 8 == 0 : rand() % 2)   /* odd rounds mostly remove */
+        nvdb_insert (&m, l, AT (p), next), ref [l][p] = next++;
+      else
+        nvdb_remove (&m, l, AT (p)), ref [l][p] = NVDB_NONE;
+    }
+    nodes (&m);
+  }
   compare (&m);
+
+  int nid = next/2 + 1;                    /* new numbers, with free nodes */
+  int * to = malloc (nid*sizeof (int));
+  for (int f = 0; f < nid; f++) to [f] = nid - 1 - f;
+  nvdb_renumber (&m, 0, 2, to);
+  for (int l = 0; l <= LMAX; l++)
+    for (int p = 0; p < cells (l); p++)
+      if (ref [l][p] >= 0) ref [l][p] = 2*to [ref [l][p]/2] + ref [l][p] % 2;
+  compare (&m); nodes (&m);
+  free (to);
+
+  for (int l = 0; l <= LMAX; l++) {        /* remove all: no node is left */
+    int w = nvdb_width (l); (void) w;
+    for (int p = 0; p < cells (l); p++) {
+      nvdb_remove (&m, l, AT (p));
+      ref [l][p] = NVDB_NONE;
+    }
+  }
+  CHECK (nodes (&m), 0);
+  compare (&m);
+
+  int most = 0;                            /* a cell which moves needs no more */
+  for (int i = 0; i < nvdb_width (LMAX); i++) {
+    nvdb_insert (&m, LMAX, BAD (i), i);
+    if (i > 0)
+      nvdb_remove (&m, LMAX, BAD (i - 1));
+    int n = nodes (&m);
+    most = n > most ? n : most;
+  }
+  CHECK (most <= 4, 1);
+  nvdb_remove (&m, LMAX, BAD (nvdb_width (LMAX) - 1));
+
+  fill (&m, 50, 0);                        /* and clear() with free nodes */
+  for (int l = 0; l <= LMAX; l++) {
+    int w = nvdb_width (l); (void) w;
+    for (int p = 0; p < cells (l); p += 3)
+      nvdb_remove (&m, l, AT (p));
+  }
+  nvdb_clear (&m);
+  CHECK (nodes (&m), 0);
+  fill (&m, 60, 5);           compare (&m); nodes (&m);
 
   for (int l = 0; l <= LMAX; l++) {                    /* out of range */
     CHECK (nvdb_get (&m, l, BAD (-1)), NVDB_NONE);

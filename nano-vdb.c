@@ -15,31 +15,51 @@ static void nvdb_error (const char * message)
   exit (1);
 }
 
-/* takes a new, empty node from a pool, which doubles when full */
-static int new_node (int ** pool, int * n, int * max, size_t slots)
-{
-  if (*n == *max) {
-    int newmax = *max ? 2*(*max) : 16;
-    int * p = (int *) realloc (*pool, newmax*slots*sizeof (int));
-    if (!p)
-      nvdb_error ("out of memory");
-    *pool = p, *max = newmax;
-  }
-  memset (*pool + *n*slots, 0xFF, slots*sizeof (int));
-  return (*n)++;
-}
-
-void nvdb_init (NanoVDB * m)
-{
-  memset (m, 0, sizeof (NanoVDB));
-}
-
 static void * new_size (void * p, size_t n, size_t size)
 {
   p = realloc (p, n*size);
   if (!p)
     nvdb_error ("out of memory");
   return p;
+}
+
+/* Gives an empty node: a free one, or the next one of the pool, which doubles
+   when full */
+static int new_node (int ** pool, int * n, int * max, NodeList * list,
+                     size_t slots)
+{
+  if (list->free) {                     /* its slots are NVDB_NONE already */
+    int node = list->free - 1;
+    list->free = list->count [node], list->nfree--;
+    list->count [node] = 0;
+    return node;
+  }
+  if (*n == *max) {
+    *max = *max ? 2*(*max) : 16;
+    *pool = (int *) new_size (*pool, *max, slots*sizeof (int));
+    list->count = (int *) new_size (list->count, *max, sizeof (int));
+  }
+  memset (*pool + *n*slots, 0xFF, slots*sizeof (int));
+  list->count [*n] = 0;
+  return (*n)++;
+}
+
+/* Empties a slot of a node. Returns 1 if it was the last one: the node is then
+   free. The list is not kept in the slots, as nvdb_renumber() reads them all */
+static int empty_slot (int * pool, NodeList * list, int node, size_t slots,
+                       int slot)
+{
+  pool [node*slots + slot] = NVDB_NONE;
+  if (--list->count [node] > 0)
+    return 0;
+  list->count [node] = list->free;
+  list->free = node + 1, list->nfree++;
+  return 1;
+}
+
+void nvdb_init (NanoVDB * m)
+{
+  memset (m, 0, sizeof (NanoVDB));
 }
 
 /* makes room for cell id in all the fields, with 25% to spare */
@@ -78,14 +98,21 @@ void nvdb_insert (NanoVDB * m, int l, NVDB_ARGS, int id)
   int t = nvdb_top_slot (l, x);
   if (m->top [l][t] < 0)
     m->top [l][t] = new_node (&m->middle, &m->nmiddle, &m->maxmiddle,
-                              NVDB_MIDDLE_SLOTS);
+                              &m->middles, NVDB_MIDDLE_SLOTS);
 
-  size_t s = (size_t) m->top [l][t]*NVDB_MIDDLE_SLOTS + nvdb_middle_slot (x);
-  if (m->middle [s] < 0)
+  int middle = m->top [l][t];
+  size_t s = (size_t) middle*NVDB_MIDDLE_SLOTS + nvdb_middle_slot (x);
+  if (m->middle [s] < 0) {
     m->middle [s] = new_node (&m->leaf, &m->nleaf, &m->maxleaf,
-                              NVDB_LEAF_SLOTS);
+                              &m->leaves, NVDB_LEAF_SLOTS);
+    m->middles.count [middle]++;
+  }
 
-  m->leaf [(size_t) m->middle [s]*NVDB_LEAF_SLOTS + nvdb_leaf_slot (x)] = id;
+  int leaf = m->middle [s];
+  s = (size_t) leaf*NVDB_LEAF_SLOTS + nvdb_leaf_slot (x);
+  if (m->leaf [s] < 0)                  /* not when an id is replaced */
+    m->leaves.count [leaf]++;
+  m->leaf [s] = id;
 }
 
 void nvdb_remove (NanoVDB * m, int l, NVDB_ARGS)
@@ -93,9 +120,13 @@ void nvdb_remove (NanoVDB * m, int l, NVDB_ARGS)
   if (nvdb_get (m, l, NVDB_IDX) < 0)
     return;
   int x [dimension] = { NVDB_IDX };
-  int n = m->top [l][nvdb_top_slot (l, x)];
-  n = m->middle [(size_t) n*NVDB_MIDDLE_SLOTS + nvdb_middle_slot (x)];
-  m->leaf [(size_t) n*NVDB_LEAF_SLOTS + nvdb_leaf_slot (x)] = NVDB_NONE;
+  int t = nvdb_top_slot (l, x), s = nvdb_middle_slot (x);
+  int middle = m->top [l][t];
+  int leaf = m->middle [(size_t) middle*NVDB_MIDDLE_SLOTS + s];
+  if (empty_slot (m->leaf, &m->leaves, leaf, NVDB_LEAF_SLOTS,
+                  nvdb_leaf_slot (x)) &&
+      empty_slot (m->middle, &m->middles, middle, NVDB_MIDDLE_SLOTS, s))
+    m->top [l][t] = NVDB_NONE;
 }
 
 void nvdb_renumber (NanoVDB * m, int nroot, int n, const int * to)
@@ -120,6 +151,7 @@ void nvdb_clear (NanoVDB * m)
     if (m->top [l])
       memset (m->top [l], 0xFF, nvdb_top_size (l)*sizeof (int));
   m->nmiddle = m->nleaf = 0; /* new_node() empties them again */
+  m->middles.free = m->middles.nfree = m->leaves.free = m->leaves.nfree = 0;
 }
 
 void nvdb_free (NanoVDB * m)
@@ -128,6 +160,8 @@ void nvdb_free (NanoVDB * m)
     free (m->top [l]);
   free (m->middle);
   free (m->leaf);
+  free (m->middles.count);
+  free (m->leaves.count);
   for (int i = 0; i < m->maxscalar; i++)
     free (m->scalars [i]);
   free (m->scalars);
@@ -139,8 +173,8 @@ void nvdb_free (NanoVDB * m)
 
 size_t nvdb_memory (const NanoVDB * m)
 {
-  size_t n = (size_t) m->nmiddle*NVDB_MIDDLE_SLOTS +
-    (size_t) m->nleaf*NVDB_LEAF_SLOTS;
+  size_t n = (size_t) (m->nmiddle - m->middles.nfree)*NVDB_MIDDLE_SLOTS +
+    (size_t) (m->nleaf - m->leaves.nfree)*NVDB_LEAF_SLOTS;
   for (int l = 0; l <= TREE_MAX_DEPTH; l++)
     if (m->top [l])
       n += nvdb_top_size (l);

@@ -11,6 +11,9 @@
   Links are node numbers, not pointers, so the arrays can be copied to the
   GPU as they are. "Nothing here" is NVDB_NONE everywhere.
 
+  A node which has no cell any more is given back, and is the next one to be
+  used. Without this the table would keep nodes everywhere the mesh has been.
+
   Indices include the ghost cells: 0 <= i < 2^l + 2*GHOSTS. */
 
   #include <stddef.h>
@@ -40,13 +43,23 @@
   #  define NVDB_IDX   i, j, k
   #endif
 
+  /* The nodes of one kind: how full they are, and those which are free */
+  typedef struct
+  {
+    int * count;                     /* node in use: its slots in use. Free
+                                        node: the next free one + 1, or 0      */
+    int free;                        /* the first free node + 1, or 0: none    */
+    int nfree;
+  } NodeList;
+
   typedef struct
   {
     int * top [TREE_MAX_DEPTH + 1];  /* middle node numbers; NULL: empty level */
     int * middle;                    /* leaf numbers, NVDB_MIDDLE_SLOTS a node */
     int * leaf;                      /* cell ids, NVDB_LEAF_SLOTS a leaf       */
-    int nmiddle, nleaf;              /* nodes in use                           */
+    int nmiddle, nleaf;              /* all nodes in use are below             */
     int maxmiddle, maxleaf;          /* nodes allocated                        */
+    NodeList middles, leaves;        /* only for the CPU                       */
 
     /*
     .. fields per cell : structure of arrays (SoA), indexed by cell id, so
@@ -140,7 +153,7 @@
 
   void   nvdb_init   (NanoVDB * m);
   void   nvdb_insert (NanoVDB * m, int l, NVDB_ARGS, int id); /* or replace  */
-  void   nvdb_remove (NanoVDB * m, int l, NVDB_ARGS); /* keeps its nodes     */
+  void   nvdb_remove (NanoVDB * m, int l, NVDB_ARGS); /* and its empty nodes */
   /* id becomes nroot + to [f]*n + c, where id = nroot + f*n + c. The ids below
      nroot stay */
   void   nvdb_renumber (NanoVDB * m, int nroot, int n, const int * to);

@@ -153,17 +153,26 @@ adapt() {
 grid() {
   local f=$1 g=$2 d=$3 tol=$4 rb= san=; shift 4
   case $g in
-    cpu/*) san=$SAN ;;
+    # run() of Basilisk calls display (""), which reads before the string: known,
+    # and it would stop here
+    cpu/*) san=$SAN; export ASAN_OPTIONS=$ASAN_OPTIONS:intercept_strcmp=0 ;;
     *)     rb=-DGAUSS_SEIDEL=1 ;;
   esac
   cp grid/$f.c . &&
   $BASILISK/qcc -O2 -disable-dimensions $rb "$@" -grid=$(basename $g) $f.c -o ref -lm &&
   TREE_LIB=$B/lib ./cuda/compile.sh $san -DPRINTNKERNELS=1 "$@" -grid=$g $f.c -o own &&
   alone ./ref > ref.txt || return 1
-  alone ./own > own.txt 2> own.err || { head -50 own.err; return 1; }
-  cat own.err
-  # all on the card, but for the test of what a kernel cannot do
-  [[ "$*" == *CPU_REFINE* ]] || ! grep -q "error\|done on CPU" own.err || return 1
+  # TREE_FMAD=0: round as the CPU does. With an interface, the last bit can decide
+  TREE_FMAD=0 alone ./own > own.txt 2> own.err || { head -50 own.err; return 1; }
+  # all on the card, but for the test of what a kernel cannot do. For the drop, some
+  # loops of curvature.h and fractions.h cannot be kernels, and only those
+  if [ $f = drop ] || [ $f = heights ]; then
+    grep "done on CPU\|kernels launched" own.err
+    ! grep "done on CPU" own.err | grep -qv "curvature.h\|fractions.h" || return 1
+  else
+    cat own.err
+    [[ "$*" == *CPU_REFINE* ]] || ! grep -q "error\|done on CPU" own.err || return 1
+  fi
   python3 grid/compare.py $d ref.txt own.txt $tol
 }
 
@@ -211,6 +220,15 @@ run "grid 2D, walls"          grid adapt cpu/quadtree 2 1e-8 -DJACOBI=1 -DWALLS=
 run "grid 2D, walls, x"       grid adapt cpu/quadtree 2 1e-8 -DJACOBI=1 -DWALLS=1 -DPERIODIC_X=1
 run "refine 2D"               grid refine cpu/quadtree 2 1e-8
 run "refine 3D, walls"        grid refine cpu/octree 3 1e-8 -DWALLS=1
+# the default relaxation of Basilisk on the CPU depends on the order of the cells, and
+# ours is different after adapting. Red/black does not
+RB=-DGAUSS_SEIDEL=1
+run "heights 2D"              grid heights cpu/quadtree 2 1e-9 -DORDER_FREE=1
+run "heights 2D, walls"       grid heights cpu/quadtree 2 1e-9 -DORDER_FREE=1 -DWALLS=1
+run "heights 3D, walls"       grid heights cpu/octree 3 1e-9 -DORDER_FREE=1 -DWALLS=1
+run "drop 2D, walls"          grid drop cpu/quadtree 2 1e-8 -DORDER_FREE=1 -DWALLS=1 $RB
+run "drop 2D, reduced"        grid drop cpu/quadtree 2 1e-8 -DORDER_FREE=1 -DWALLS=1 -DREDUCED=1 $RB
+run "drop 3D, walls"          grid drop cpu/octree 3 1e-8 -DORDER_FREE=1 -DWALLS=1 -DSTEPS=2 $RB
 run "grid 3D"                 grid adapt cpu/octree 3 1e-8 -DJACOBI=1
 run "grid 3D, walls"          grid adapt cpu/octree 3 1e-8 -DJACOBI=1 -DWALLS=1
 run "grid 3D, walls, x"       grid adapt cpu/octree 3 1e-8 -DJACOBI=1 -DWALLS=1 -DPERIODIC_X=1
@@ -263,6 +281,16 @@ if [ $gpu = 1 ]; then
   run "refine 2D, GPU and CPU"   grid refine cuda/double/quadtree 2 1e-8 -DCPU_REFINE=1
   run "refine 3D, GPU"           grid refine cuda/double/octree 3 1e-8
   run "refine 3D, GPU, walls"    grid refine cuda/double/octree 3 1e-8 -DWALLS=1
+  run "heights 2D, GPU"          grid heights cuda/double/quadtree 2 1e-9 -DORDER_FREE=1
+  run "heights 2D, GPU, walls"   grid heights cuda/double/quadtree 2 1e-9 -DORDER_FREE=1 -DWALLS=1
+  run "heights 3D, GPU"          grid heights cuda/double/octree 3 1e-9 -DORDER_FREE=1
+  run "heights 3D, GPU, walls"   grid heights cuda/double/octree 3 1e-9 -DORDER_FREE=1 -DWALLS=1
+  # few steps in 3D: later Basilisk differs from itself, when changed by 1e-15
+  run "drop 2D, GPU"             grid drop cuda/double/quadtree 2 1e-8 -DORDER_FREE=1
+  run "drop 2D, GPU, walls"      grid drop cuda/double/quadtree 2 1e-8 -DORDER_FREE=1 -DWALLS=1
+  run "drop 2D, GPU, reduced"    grid drop cuda/double/quadtree 2 1e-8 -DORDER_FREE=1 -DWALLS=1 -DREDUCED=1
+  run "drop 3D, GPU"             grid drop cuda/double/octree 3 1e-8 -DORDER_FREE=1 -DSTEPS=3
+  run "drop 3D, GPU, walls"      grid drop cuda/double/octree 3 1e-8 -DORDER_FREE=1 -DWALLS=1 -DSTEPS=3
   run "flow 2D"                  grid flow cuda/double/quadtree 2 1e-10
   run "flow 2D, walls"           grid flow cuda/double/quadtree 2 1e-10 -DWALLS=1
   run "flow 3D"                  grid flow cuda/double/octree 3 1e-10

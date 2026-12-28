@@ -50,7 +50,8 @@
   #endif
 
   #ifndef BGHOSTS
-  #  define BGHOSTS 1
+  #  define BGHOSTS (1)  /* the parentheses matter: qcc looks for lines such as
+                            define BGHOSTS 2, in heights.h, and the last one wins */
   #elif BGHOSTS > GHOSTS
   #  error "BGHOSTS should be <= GHOSTS"
   #endif

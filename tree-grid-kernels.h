@@ -119,8 +119,15 @@ static const char kernel_preamble[] =
   "#define _data_val(s,id) _ctx_->_k.data[(s)*_ctx_->_k.size + (id)]\n"
   "#define _index(a,m) ((a).i)\n"
   "#define valt(s,k,l,m) _data_val((s).i, _tree_at (_TREE_, point.id, k,l,m))\n"
+  /* the third index is not even read in 2D, as in Basilisk: curvature.h uses
+     child.z there, which does not exist */
+#if dimension == 2
+  "#define fine(s,k,l,m) _data_val((s).i, _tree_fine (_TREE_, point.id, k,l,0))\n"
+  "#define coarse(s,k,l,m) _data_val((s).i, _tree_coarse (_TREE_, point.id, k,l,0))\n"
+#else
   "#define fine(s,k,l,m) _data_val((s).i, _tree_fine (_TREE_, point.id, k,l,m))\n"
   "#define coarse(s,k,l,m) _data_val((s).i, _tree_coarse (_TREE_, point.id, k,l,m))\n"
+#endif
   "#define _NVARMAX 65536\n"
   "#define is_constant(v) ((v).i >= _NVARMAX)\n"
   "#define val(s,k,l,m) ((s).i < _NVARMAX ? valt(s,k,l,m)"
@@ -428,46 +435,48 @@ static void write_attributes (Text * t, const External * externals)
   text_add (t, "};\n");
   if (n == 0)
     return;
-  n = 0;
+  int nfields = 0;
   for (scalar s in baseblock)
     if (s.gpu.index)
-      n++;
-  text_add (t, "const _Attributes _attr[%d] = {", n + 1);
-  for (scalar s in baseblock)
-    if (s.gpu.index) {
-      char * data = (char *) &_attribute[s.i];
-      text_add (t, "{");
-      for (const External * g = externals; g; g = g->next)
-	if (g->name[0] == '.') {
-	  void * p = data + g->nd;
-	  switch (g->type) {
-	  case sym_INT: text_add (t, "%d", *((int *) p)); break;
-	  case sym_BOOL: text_add (t, "%s", *((bool *) p) ? "true" : "false"); break;
-	  case sym_FLOAT: text_add (t, "(float) %.9g", *((float *) p)); break;
-	  case sym_DOUBLE: text_add (t, "(real) %.17g", *((double *) p)); break;
-	  case sym_IVEC: {
-	    ivec * v = p;
+      nfields++;
+  text_add (t, "const _Attributes _attr[%d] = {", nfields + 1);
+  /* in the order of their numbers, which can be another one than that of the fields */
+  for (int index = 1; index <= nfields; index++)
+    for (scalar s in baseblock)
+      if (s.gpu.index == index) {
+        char * data = (char *) &_attribute[s.i];
+        text_add (t, "{");
+        for (const External * g = externals; g; g = g->next)
+	  if (g->name[0] == '.') {
+	    void * p = data + g->nd;
+	    switch (g->type) {
+	    case sym_INT: text_add (t, "%d", *((int *) p)); break;
+	    case sym_BOOL: text_add (t, "%s", *((bool *) p) ? "true" : "false"); break;
+	    case sym_FLOAT: text_add (t, "(float) %.9g", *((float *) p)); break;
+	    case sym_DOUBLE: text_add (t, "(real) %.17g", *((double *) p)); break;
+	    case sym_IVEC: {
+	      ivec * v = p;
 #if dimension == 2
-	    text_add (t, "{%d,%d}", v->x, v->y);
+	      text_add (t, "{%d,%d}", v->x, v->y);
 #else
-	    text_add (t, "{%d,%d,%d}", v->x, v->y, v->z);
+	      text_add (t, "{%d,%d,%d}", v->x, v->y, v->z);
 #endif
-	    break;
+	      break;
+	    }
+	    case sym_function_declaration: {
+	      External * f = attribute_function (g, s);
+	      text_add (t, "%d", f ? f->nd : 0);
+	      break;
+	    }
+	    case sym_SCALAR: write_scalar (t, *((scalar *) p)); break;
+	    case sym_VECTOR: write_vector (t, *((vector *) p)); break;
+	    case sym_TENSOR: write_tensor (t, *((tensor *) p)); break;
+	    default: text_add (t, "0");
+	    }
+	    text_add (t, ",");
 	  }
-	  case sym_function_declaration: {
-	    External * f = attribute_function (g, s);
-	    text_add (t, "%d", f ? f->nd : 0);
-	    break;
-	  }
-	  case sym_SCALAR: write_scalar (t, *((scalar *) p)); break;
-	  case sym_VECTOR: write_vector (t, *((vector *) p)); break;
-	  case sym_TENSOR: write_tensor (t, *((tensor *) p)); break;
-	  default: text_add (t, "0");
-	  }
-	  text_add (t, ",");
-	}
-      text_add (t, "},");
-    }
+        text_add (t, "},");
+      }
   text_add (t, "{}};\n");
 }
 
@@ -835,7 +844,45 @@ static CardKernel * find_kernel (ForeachData * loop, External * externals,
 /**
 ## Running a loop */
 
-static void number_fields (void)
+static bool is_field_of_loop (const External * g, scalar s)
+{
+  int n = g->pointer ? list_size (g) : 0;
+  if (g->type == sym_VECTOR)
+    n *= dimension;
+  else if (g->type == sym_TENSOR)
+    n *= dimension*dimension;
+  else if (g->type != sym_SCALAR)
+    return false;
+  for (int i = 0; i < n; i++)
+    if (((scalar *) g->pointer)[i].i == s.i)
+      return true;
+  return false;
+}
+
+/* Copies the fields to the side which does the loop. The stencils do not see a field
+   which is only read through a pointer to a function: for example h, in position() of
+   curvature.h. So this also does all the fields which the loop knows. */
+static void sync_loop (const ForeachData * loop, const External * externals,
+		       SyncMode mode)
+{
+  for (scalar s in baseblock)
+    if (!(s.stencil.io & (s_input|s_output)) &&
+	(mode == GPU_WRITE ? s.gpu.stored > 0 : s.gpu.stored < 0))
+      for (const External * g = externals; g && g->name; g++)
+	if (g->name[0] != '.' && is_field_of_loop (g, s)) {
+	  if (mode == GPU_WRITE)
+	    field_to_card (s);
+	  else
+	    field_to_cpu (s);
+	  s.gpu.stored = 0;
+	  break;
+	}
+  gpu_cpu_sync (baseblock, mode, loop->fname, loop->line);
+}
+
+/* The fields which are read or written, then those of which the kernel only uses an
+   attribute. For example c, in heights(): c.prolongation (point, s.x) */
+static void number_fields (const External * externals)
 {
   for (scalar s in baseblock)
     s.gpu.index = 0;
@@ -851,6 +898,17 @@ static void number_fields (void)
 	    c.gpu.index = index++;
       }
     }
+  bool attributes = false;
+  for (const External * g = externals; g && g->name; g++)
+    if (g->name[0] == '.')
+      attributes = true;
+  if (attributes)
+    for (const External * g = externals; g && g->name; g++)
+      if (g->name[0] != '.' && (g->type == sym_SCALAR || g->type == sym_VECTOR ||
+				g->type == sym_TENSOR))
+	for (scalar s in baseblock)
+	  if (!s.gpu.index && is_field_of_loop (g, s))
+	    s.gpu.index = index++;
 }
 
 typedef enum { NOT_POSSIBLE, DONE, NOTHING_TO_DO } LoopResult;
@@ -898,12 +956,12 @@ static LoopResult loop_on_card (ForeachData * loop, const LoopRegion * region,
 	s.stencil.io |= s_output;
       }
 
-  number_fields();
+  number_fields (externals);
   CardKernel * k = find_kernel (loop, externals, kernel);
   if (!k)
     return NOT_POSSIBLE;
 
-  gpu_cpu_sync (baseblock, GPU_WRITE, loop->fname, loop->line);
+  sync_loop (loop, externals, GPU_WRITE);
 
   char ctx[k->size + 16], local[k->localsize + 16];
   memset (ctx, 0, k->size + 16);
@@ -927,16 +985,16 @@ static LoopResult loop_on_card (ForeachData * loop, const LoopRegion * region,
   int i = 0;
   for (const External * g = externals; g && g->name; g++)
     if (g->reduct) {
-#define REDUCED(type) *((type *) g->pointer) =				\
+#define _CARD_REDUCED(type) *((type *) g->pointer) =				\
 	card_reduction (i, g->reduct, *((type *) g->pointer))
       switch (g->type) {
-      case sym_DOUBLE: REDUCED (double); break;
-      case sym_FLOAT: REDUCED (float); break;
-      case sym_INT: REDUCED (int); break;
-      case sym_LONG: REDUCED (long); break;
-      case sym_BOOL: REDUCED (bool); break;
+      case sym_DOUBLE: _CARD_REDUCED (double); break;
+      case sym_FLOAT: _CARD_REDUCED (float); break;
+      case sym_INT: _CARD_REDUCED (int); break;
+      case sym_LONG: _CARD_REDUCED (long); break;
+      case sym_BOOL: _CARD_REDUCED (bool); break;
       }
-#undef REDUCED
+#undef _CARD_REDUCED
       i++;
     }
 
@@ -994,7 +1052,7 @@ bool tree_end_stencil (ForeachData * loop, const LoopRegion * region,
     }
   }
   if (!on_card && _card_ready)
-    gpu_cpu_sync (baseblock, GPU_READ, loop->fname, loop->line);
+    sync_loop (loop, externals, GPU_READ);
 
   for (scalar s in baseblock)
     if (s.stencil.io & s_output)

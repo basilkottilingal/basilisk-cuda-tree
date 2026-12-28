@@ -447,6 +447,12 @@ void * card_compile (const char * source, const char * name)
 #ifdef SINGLE_PRECISION
   options.push_back ("-DSINGLE_PRECISION=1");
 #endif
+  /* a*b + c is rounded once on the card, and twice by gcc -O2. Where two values are
+     equal but for the last bit, e.g. two slopes in mycs(), the result can be another
+     one. With the variable TREE_FMAD=0 both do the same: only for comparisons */
+  const char * fmad = getenv ("TREE_FMAD");
+  if (fmad && !strcmp (fmad, "0"))
+    options.push_back ("-fmad=false");
 
   std::string text;
   for (size_t i = 0; i < options.size (); i++)

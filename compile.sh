@@ -58,6 +58,9 @@ old() { # object: is it older than one of the sources?
     \( -name '*.h' -o -name '*.c' -o -name '*.cu' -o -name '*.cuh' -o -name compile.sh \) \
     -newer "$lib/$1")" ]
 }
+# heights.h and embed.h ask for two layers of ghost cells: the libraries have both,
+# and the program only fills those it needs (BGHOSTS)
+real="$real -DBGHOSTS=2"
 objects=() pids=()
 cd "$here"
 for f in tree family-pool nano-vdb; do

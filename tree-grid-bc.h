@@ -133,8 +133,14 @@ static void box_scalar (Point point, scalar s)
   if (i != 0) out |= 1;
   if (j != 0) out |= 2;
   if (k != 0) out |= 4;
-  if (out != 0 && abs(i) <= BGHOSTS && abs(j) <= BGHOSTS && abs(k) <= BGHOSTS &&
-      allocated(i,j,k)) {
+  /* In a corner, along the diagonal: the largest distance on each axis. This is what
+     Basilisk does, it only matters with two layers */
+  int distance = max(abs(i), max(abs(j), abs(k)));
+  if (i != 0) i = i > 0 ? distance : - distance;
+  if (j != 0) j = j > 0 ? distance : - distance;
+  if (k != 0) k = k > 0 ? distance : - distance;
+  if (out != 0 && distance <= BGHOSTS && allocated(i,j,k) &&
+      !is_boundary(neighbor(i,j,k))) {       /* on level 0 it can be on the other side */
     double inside = s[i,j,k], sum = inside;
     if (i != 0)
       sum += box_value (neighborp(i,j,k), neighborp(0,j,k),

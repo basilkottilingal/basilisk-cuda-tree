@@ -37,10 +37,12 @@ struct Point {
   int id, level;
   Real Delta;
   /* neighbours along axis d: a[-1] is a [p.left (0)] */
-  __device__ int left  (int d) const { return t->nbr [NBR (d, 0)][id]; }
-  __device__ int right (int d) const { return t->nbr [NBR (d, 1)][id]; }
+  __device__ int left  (int d) const { return tree_beside (t, id, d, 0); }
+  __device__ int right (int d) const { return tree_beside (t, id, d, 1); }
   /* i, j or k, with the ghost cells */
-  __device__ int index (int d) const { return t->x [d][id]; }
+  __device__ int index (int d) const { return tree_x (t, id, d); }
+  /* which half of the parent: child.x is 2*half (0) - 1. Nothing is read */
+  __device__ int half (int d) const { return tree_half (id, d); }
 };
 
 /**
@@ -57,7 +59,7 @@ __global__ void loop (TreeLinks t, CellRange r, Real L0, Body body)
   int i = blockIdx.x*blockDim.x + threadIdx.x;
   if (i < r.nfirst + r.nsecond) {
     int id = i < r.nfirst ? r.first [i] : r.second [i - r.nfirst];
-    int l = t.level [id];
+    int l = tree_level (&t, id);
     Point p = { &t, id, l, L0/(1 << l) };
     body (p);
   }

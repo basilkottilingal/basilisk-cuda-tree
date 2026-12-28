@@ -50,7 +50,8 @@ static double compare_values (const void * our, int s, TreeIds * t, scalar p,
   for (int id = 0; id < a->n; id++)
     if (a->flags[id]) {
       int r = m[id];
-      if ((a->flags[id] & TREE_NODE_IS_BOUNDARY) && filled[r] != 1.) {
+      if ((a->flags[id] & TREE_NODE_IS_BOUNDARY) && filled[r] != 1. &&
+	  !tree_id_is_root_copy (t, r)) {
 	((real *) (tree_cell_data (t->index[r].level, t->index[r].x) +
 		   sizeof (Cell)))[p.i] = f[id];
 	continue;
@@ -195,9 +196,9 @@ int main (int argc, char * argv[])
 	  break; // the last refined cell
 	id = next;
       }
-      int l = a->level[id], x[dimension];
+      int l = tree_level (a, id), x[dimension];
       for (int d = 0; d < dimension; d++)
-	x[d] = a->x[d][id];
+	x[d] = tree_x (a, id, d);
       Point point = point_at (l, x);
       bool refined = tree_is_refined (a->flags[id]);
       if (refine && !refined && l < maxlevel) {
@@ -258,7 +259,7 @@ int main (int argc, char * argv[])
   for (int l = maxlevel; l >= 0; l--) {
     const TreeLinks * a = our_links (our);
     for (int id = 0; id < a->n; id++)
-      if (a->flags[id] && tree_is_refined (a->flags[id]) && a->level[id] == l)
+      if (a->flags[id] && tree_is_refined (a->flags[id]) && tree_level (a, id) == l)
 	CHECK (our_coarsen (our, id));
   }
   our_update (our);

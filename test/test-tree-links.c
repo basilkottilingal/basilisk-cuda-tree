@@ -15,34 +15,44 @@ static long checks = 0, failures = 0;
 static bool same (const TreeIds * t, int id, const char * data)
 {
   return data ? id >= 0 && id < t->n &&
-    tree_cell_data (t->index[id].level, t->index[id].x) == data : id == -1;
+    tree_cell_data (t->index[id].level, t->index[id].x) == data :
+    id == -1 || !tree_id_is_used (t, id);
 }
 
 static void check_links (const TreeIds * t, const TreeLinks * h)
 {
   for (int id = 0; id < h->n; id++) {
     int l = t->index[id].level, x[dimension], first[dimension], up[dimension];
+    CHECK (tree_id_is_used (t, id) == (h->flags[id] != 0));
+    if (!h->flags[id])
+      continue;
     for (int d = 0; d < dimension; d++) {
       x[d] = t->index[id].x[d];
       first[d] = 2*x[d] - GHOSTS, up[d] = (x[d] + GHOSTS)/2;
+      if (tree_id_is_copy (t, id) && tree_axis_is_periodic (d))
+	first[d] = GHOSTS; // the children of the root
     }
-    CHECK (h->level[id] == l);
-    CHECK (same (t, h->parent[id], tree_cell_data (l - 1, up)));
+    CHECK (tree_level (h, id) == l);
+    for (int d = 0; d < dimension; d++) {
+      CHECK (tree_x (h, id, d) == x[d]);
+      CHECK (tree_half (id, d) == x[d] % 2);
+    }
+    CHECK (same (t, tree_parent (h, id), tree_cell_data (l - 1, up)));
     CHECK (same (t, h->child[id], tree_cell_data (l + 1, first)));
     for (int d = 0; d < dimension; d++)
       for (int side = 0; side <= 1; side++) {
-	int n = h->nbr[NBR (d, side)][id];
+	int n = tree_beside (h, id, d, side);
 	x[d] += 2*side - 1;
 	CHECK (same (t, n, tree_cell_data (l, x)));
 	x[d] -= 2*side - 1;
 	if (n >= 0) // and back
-	  CHECK (h->nbr[NBR (d, !side)][n] == id);
+	  CHECK (tree_beside (h, n, d, !side) == id);
 	else
 	  CHECK (!(h->flags[id] & TREE_NODE_LEAF));
       }
-    if (h->child[id] >= 0)
+    if (h->child[id] >= 0 && !tree_id_is_copy (t, id))
       for (int c = 0; c < (1 << dimension); c++)
-	CHECK (h->parent[h->child[id] + c] == id);
+	CHECK (tree_parent (h, h->child[id] + c) == id);
   }
   CHECK (h->nleaves == grid->n);
 
@@ -55,13 +65,13 @@ static void check_links (const TreeIds * t, const TreeLinks * h)
   for (int l = 0; l <= TREE_MAX_DEPTH; l++)
     for (int e = h->halostart[l]; e < h->halostart[l + 1]; e++) {
       CHECK (h->flags[h->halo[e]] & TREE_NODE_IS_HALO);
-      CHECK (h->level[h->halo[e]] == l);
+      CHECK (tree_level (h, h->halo[e]) == l);
       CHECK (e == 0 || h->halo[e] > h->halo[e - 1]);
       // its parent is interpolated from cells which must all exist
-      int p = h->parent[h->halo[e]];
+      int p = tree_parent (h, h->halo[e]);
       CHECK (p >= 0 && (h->flags[p] & TREE_NODE_LEAF));
-      for (int d = 0; d < 2*dimension; d++)
-	CHECK (h->nbr[d][p] >= 0);
+      for (int d = 0; d < dimension; d++)
+	CHECK (tree_beside (h, p, d, 0) >= 0 && tree_beside (h, p, d, 1) >= 0);
     }
 }
 
@@ -72,14 +82,20 @@ static void check_neighbors (const TreeIds * t, const TreeLinks * h)
   for (int d = 0; d < dimension; d++)
     noffset *= 5;
   for (int id = 0; id < h->n; id++)
-    for (int p = 0; p < noffset; p++) {
+    for (int p = 0; p < noffset && h->flags[id]; p++) {
       int o[dimension], x[dimension];
       for (int d = dimension - 1, q = p; d >= 0; d--, q /= 5) {
 	o[d] = q % 5 - 2;
 	x[d] = t->index[id].x[d] + o[d];
       }
-      CHECK (same (t, tree_neighbor (h, id, TREE_X (o)),
-		   tree_cell_data (t->index[id].level, x)));
+      int n = tree_neighbor (h, id, TREE_X (o));
+      CHECK (same (t, n, tree_cell_data (t->index[id].level, x)));
+      // and one axis after the other: a cell on the way may not exist
+      int m = id;
+      for (int d = 0; d < dimension; d++)
+	for (int s = o[d]; s != 0 && m >= 0; s += s > 0 ? -1 : 1)
+	  m = tree_beside (h, m, d, s > 0);
+      CHECK (m < 0 || m == n);
     }
 }
 
@@ -143,7 +159,7 @@ static void check_edges (TreeIds * t, const TreeLinks * h, scalar p,
     CHECK (a->start[0] == 0 && a->start[TREE_MAX_DEPTH + 1] == a->n);
     for (int l = 0; l <= TREE_MAX_DEPTH; l++)
       for (int e = a->start[l]; e < a->start[l + 1]; e++) {
-	CHECK (h->level[a->target[e]] == l);
+	CHECK (tree_level (h, a->target[e]) == l);
 	written[a->target[e]]++;
 	for (int w = 0; w < a->width; w++)
 	  CHECK (a->source[w][e] >= 0 && a->source[w][e] + a->run <= h->n);
@@ -152,11 +168,16 @@ static void check_edges (TreeIds * t, const TreeLinks * h, scalar p,
   double eps = sizeof (Real) == 4 ? 1e-5 : 1e-13;
   long nghost = 0;
   for (int id = 0; id < h->n; id++) {
+    if (!h->flags[id]) {
+      CHECK (!written[id]);
+      continue;
+    }
     bool ghost = h->flags[id] & TREE_NODE_IS_BOUNDARY;
     bool leaf = h->flags[id] & TREE_NODE_LEAF;
-    // each cell has one edge, except leaves and ghost cells which are too far
+    // each cell has one edge, except leaves and ghost cells which are too far.
+    // Basilisk has no copies of the root: it is the root
     CHECK (ghost ? written[id] <= 1 : written[id] == !leaf);
-    if (!ghost || m[id] == 1.) {
+    if (!ghost || m[id] == 1. || tree_id_is_root_copy (t, id)) {
       CHECK (written[id] == !leaf);
       CHECK (fabs (g[id] - f[id]) <= eps*(1. + fabs (f[id])));
       nghost += ghost;
@@ -182,11 +203,11 @@ static void check_coordinates (TreeIds * t, const TreeLinks * h, scalar s)
     const Real * f = tree_field_get (t, s);
     for (int e = 0; e < h->nleaves; e++) {
       int id = h->leaves[e];
-      double Delta = L0/(1 << h->level[id]);
-      CHECK (f[id] == (Real) ((h->x[d][id] - GHOSTS + 0.5)*Delta + origin[d]));
+      double Delta = L0/(1 << tree_level (h, id));
+      CHECK (f[id] == (Real) ((tree_x (h, id, d) - GHOSTS + 0.5)*Delta + origin[d]));
     }
     for (int id = 0; id < h->n; id++)
-      CHECK (h->x[d][id] == t->index[id].x[d]);
+      CHECK (tree_x (h, id, d) == t->index[id].x[d]);
   }
 }
 
@@ -218,11 +239,11 @@ static void check_levels (TreeIds * t, const TreeLinks * h, scalar mark)
     const Real * f = tree_field_get (t, mark);
     int n = 0, m = 0;
     for (int id = 0; id < h->n; id++)
-      n += f[id] == 1.;
+      n += f[id] == 1. && !tree_id_is_copy (t, id);
     for (int i = h->activestart[l]; i < h->activestart[l + 1]; i++, m++)
-      CHECK (f[h->active[i]] == 1. && h->level[h->active[i]] == l);
+      CHECK (f[h->active[i]] == 1. && tree_level (h, h->active[i]) == l);
     for (int i = 0; i < h->leafstart[l]; i++, m++)
-      CHECK (f[h->leaves[i]] == 1. && h->level[h->leaves[i]] < l);
+      CHECK (f[h->leaves[i]] == 1. && tree_level (h, h->leaves[i]) < l);
     CHECK (n == m && n > 0);
   }
 }
@@ -238,6 +259,8 @@ static void check_copy (TreeIds * t, scalar p, scalar copy)
   tree_field_set (t, copy);
   long nonzero = 0;
   for (int id = 0; id < t->n; id++) {
+    if (!tree_id_is_used (t, id))
+      continue;
     char * c = tree_cell_data (t->index[id].level, t->index[id].x);
     real * data = (real *) (c + sizeof (Cell));
     CHECK (data[copy.i] == (Real) data[p.i]);
@@ -309,6 +332,9 @@ static void check_laplacian (TreeIds * t, const TreeLinks * h, TreeLinks * d,
 /* The value of component s (its index) of a face field, in Basilisk */
 static real * at_face (const TreeIds * t, int s, int id)
 {
+  static real unset = 1e30;
+  if (!tree_id_is_used (t, id))
+    return &unset;
   char * c = tree_cell_data (t->index[id].level, t->index[id].x);
   return &((real *) (c + sizeof (Cell)))[s];
 }
@@ -384,7 +410,7 @@ static void check_faces (const TreeIds * t, const TreeLinks * h,
     for (int i = 0; i < h->nleaves; i++) {
       int id = h->leaves[i];
       CHECK (f[a][id] != (Real) unset);
-      CHECK (f[a][h->nbr[NBR (a, 1)][id]] != (Real) unset);
+      CHECK (f[a][tree_beside (h, id, a, 1)] != (Real) unset);
     }
 #if TEST_GPU
     if (d) {
@@ -434,7 +460,9 @@ static void check_gpu_boundary (TreeIds * t, const TreeLinks * h,
   for (int id = 0; id < h->n; id++) {
     if (h->flags[id] & TREE_NODE_LEAF)
       CHECK (g[id] == f[id]); // untouched
-    else if (!(h->flags[id] & TREE_NODE_IS_BOUNDARY) || m[id] == 1.) {
+    else if (h->flags[id] && (!(h->flags[id] & TREE_NODE_IS_BOUNDARY) ||
+			      m[id] == 1. ||
+			      tree_id_is_root_copy (t, id))) {
       double e = fabs (g[id] - f[id])/(1. + fabs (f[id]));
       CHECK (e <= eps);
       emax = max(emax, e);

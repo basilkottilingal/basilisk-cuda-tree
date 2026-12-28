@@ -24,7 +24,7 @@ static void check_edges (const HyperEdges * a, const HyperEdges * b,
     where[b->target[e]] = e;
   for (int l = 0; l <= TREE_MAX_DEPTH; l++)
     for (int e = a->start[l]; e < a->start[l + 1]; e++) {
-      CHECK (h->level[a->target[e]] == l);
+      CHECK (tree_level (h, a->target[e]) == l);
       int r = where[MAP (a->target[e])];
       CHECK (r >= 0);
       if (r < 0)
@@ -71,8 +71,8 @@ static int * make_map (const void * our, const TreeIds * t)
   for (int id = 0; id < a->n; id++) {
     int x[dimension];
     for (int d = 0; d < dimension; d++)
-      x[d] = a->x[d][id];
-    m[id] = a->flags[id] ? nvdb_get (&t->lookup, a->level[id], TREE_X (x)) : -1;
+      x[d] = tree_x (a, id, d);
+    m[id] = a->flags[id] ? nvdb_get (&t->lookup, tree_level (a, id), TREE_X (x)) : -1;
   }
   return m;
 }
@@ -80,7 +80,7 @@ static int * make_map (const void * our, const TreeIds * t)
 static void compare (void * our, const TreeIds * t, const TreeLinks * b)
 {
   const TreeLinks * a = our_links (our);
-  int * m = make_map (our, t), n = 0;
+  int * m = make_map (our, t), n = 0, nused = 0;
   int * where = (int *) malloc (t->n*sizeof (int));
   map = m;
   long before = failures;
@@ -93,23 +93,20 @@ static void compare (void * our, const TreeIds * t, const TreeLinks * b)
       if (r < 0)
 	continue;
       where[r] = id, n++;
-      CHECK (a->flags[id] == b->flags[r] && a->level[id] == b->level[r]);
-      CHECK (MAP (a->parent[id]) == b->parent[r]);
+      CHECK (a->flags[id] == b->flags[r] && tree_level (a, id) == tree_level (b, r));
+      CHECK (MAP (tree_parent (a, id)) == tree_parent (b, r));
       CHECK (MAP (a->child[id]) == b->child[r]);
       for (int d = 0; d < dimension; d++)
-	CHECK (a->x[d][id] == b->x[d][r]);
-      for (int i = 0; i < 2*dimension; i++)
-	CHECK (MAP (a->nbr[i][id]) == b->nbr[i][r]);
-      if (a->level[id] > 0) {
-	int f = (id - a->start[1]) >> dimension;
-	int g = (r - b->start[1]) >> dimension;
-	for (int dir = 0; dir < TREE_NGROUPS; dir++)
-	  CHECK (MAP (a->group[dir][f]) == b->group[dir][g]);
-      }
+	CHECK (tree_x (a, id, d) == tree_x (b, r, d));
+      for (int dir = 0; dir < TREE_NGROUPS; dir++)
+	CHECK (MAP (a->group[dir][id >> dimension]) ==
+	       b->group[dir][r >> dimension]);
       Cell c = *((Cell *) tree_cell_data (t->index[r].level, t->index[r].x));
       CHECK (our_nrefined (our)[id] == c.neighbors);
     }
-  CHECK (n == t->n);
+  for (int id = 0; id < t->n; id++)
+    nused += b->flags[id] != 0;
+  CHECK (n == nused);
   if (failures > before) { // the lists cannot be compared
     free (m);
     free (where);

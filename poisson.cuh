@@ -34,12 +34,12 @@ struct Bilinear {
   Real * s;
   __device__ void operator() (const Point & p) const
   {
-    int parent = p.t->parent [p.id], o [3] = {0, 0, 0};
+    int parent = tree_parent (p.t, p.id), o [3] = {0, 0, 0};
     Real sum = 0;
     for (int w = 0; w < TREE_NCHILDREN; w++) {
       Real weight = 1;
       for (int d = 0; d < dimension; d++) {
-        o [d] = w & (1 << d) ? (p.index (d) & 1 ? 1 : -1) : 0;
+        o [d] = w & (1 << d) ? (p.half (d) ? 1 : -1) : 0;
         weight *= w & (1 << d) ? Real (0.25) : Real (0.75);
       }
 #if dimension == 1
@@ -64,14 +64,15 @@ struct Add {
 };
 
 /* The loop of relax(). Red/black: a cell only reads cells of the other colour,
-   which nobody writes meanwhile, so the order of the threads has no effect. */
+   which nobody writes meanwhile, so the order of the threads has no effect.
+   The colour is that of i + j + k: only their last bits count. */
 struct Relax {
   Real * a; const Real * b; Real lambda; int parity;
   __device__ void operator() (const Point & p) const
   {
     int colour = parity;
     for (int d = 0; d < dimension; d++)
-      colour += p.index (d);
+      colour += p.half (d);
     if (p.level > 0 && colour % 2 == 0)
       return;
     Real n = - p.Delta*p.Delta*b [p.id], c = - lambda*p.Delta*p.Delta;

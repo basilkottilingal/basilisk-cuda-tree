@@ -457,3 +457,264 @@ adapt_wavelet, moving front, level 8, double, CPU x8 (ms)
 
 arithmetic only: float 13684, double 187 Gflop/s
 
+=== 2026-12-28 06:04  2dcf033 adapt_wavelet() on the GPU, links and lists built on (+ uncommitted changes)
+NVIDIA RTX A3000 Laptop GPU, 595.112.07, 11th Gen Intel(R) Core(TM) i9-11950H @ 2.60GHz
+load before: CPU 5.77, GPU 0 %
+
+level 6: 58192 leaves, 103344 cells (ms)
+              GPU float GPU double     CPU x8     CPU x1   double/float  CPU x8/GPU double
+boundary         0.0295     0.0427      0.133      0.695   1.45          3.1
+laplacian        0.0049     0.0205      0.064      0.503   4.18          3.1
+heat-step        0.0476     0.0751      0.093      1.160   1.58          1.2
+gradient         0.0119     0.0317      0.091      0.584   2.66          2.9
+matching         0.0070     0.0079      0.015      0.055   1.13          1.9
+divergence       0.0041     0.0147      0.051      0.338   3.59          3.4
+flux-step        0.0735     0.1141      0.233      1.299   1.55          2.0
+poisson          3.2693     5.0616     12.341     55.544   1.55          2.4
+remesh          12.0700    11.9345     17.114     16.514   0.99          1.4
+lists            2.5237     2.9678      7.700      8.281   1.18          2.6
+remesh+lists    14.9283    14.9100     27.044     26.664   1.00          1.8
+links-upload     3.3486     3.5351      0.000      0.000   1.06          0.0
+
+level 7: 463352 leaves, 665136 cells (ms)
+              GPU float GPU double     CPU x8     CPU x1   double/float  CPU x8/GPU double
+boundary         0.0640     0.0926      3.926      8.779   1.45          42.4
+laplacian        0.0748     0.1285      4.718      9.037   1.72          36.7
+heat-step        0.1689     0.2695      8.427     14.957   1.60          31.3
+gradient         0.1103     0.1762      4.739     10.311   1.60          26.9
+matching         0.0070     0.0080      0.045      0.393   1.14          5.6
+divergence       0.0665     0.0996      4.269      7.302   1.50          42.9
+flux-step        0.2792     0.4294     13.384     24.376   1.54          31.2
+poisson         11.1337    17.0130    489.790   1050.097   1.53          28.8
+remesh          98.2080    94.2780    130.228    133.698   0.96          1.4
+lists           15.0357    16.9367     70.857     78.204   1.13          4.2
+remesh+lists   113.2880   112.8950    216.344    219.610   1.00          1.9
+links-upload    26.1010    25.8070      0.000      0.000   0.99          0.0
+
+level 8: 3700992 leaves, 4748208 cells (ms)
+              GPU float GPU double     CPU x8     CPU x1   double/float  CPU x8/GPU double
+boundary         0.2023     0.3194     35.867     63.496   1.58          112.3
+laplacian        0.5677     0.9588     48.436     76.864   1.69          50.5
+heat-step        1.0133     1.6982     85.029    122.794   1.68          50.1
+gradient         0.7878     1.2818     42.894     77.010   1.63          33.5
+matching         0.0196     0.0289      1.362      4.487   1.47          47.1
+divergence       0.5013     0.7472     42.334     65.461   1.49          56.7
+flux-step        1.7539     2.7974    124.905    195.033   1.59          44.7
+poisson         73.1070   116.5960   6216.013  10020.537   1.59          53.3
+remesh         753.5330   768.7700   1273.256   1260.417   1.02          1.7
+lists           97.0700   106.1600    571.823    585.784   1.09          5.4
+remesh+lists   860.4750   868.6890   1703.737   1717.213   1.01          2.0
+links-upload   183.1030   177.5290      0.000      0.000   0.97          0.0
+
+adapt_wavelet, moving front, level 6, double, CPU x8 (ms)
+46740 leaves, 90672 cells; 284 refined, 252 coarsened at each call (4.9% of the leaves)
+  error          0.09
+  copy           0.01
+  mesh           0.40
+  links          0.31
+  lists          0.12
+  fill           0.07
+  total          0.97   (1.00 when each step waits)
+  Basilisk       8.88
+  after 44 calls: 97% of the ids are in use, laplacian 0.0180 ms, with new ids 0.0180 ms
+
+adapt_wavelet, moving front, level 7, double, CPU x8 (ms)
+182036 leaves, 325616 cells; 996 refined, 912 coarsened at each call (4.6% of the leaves)
+  error          0.17
+  copy           0.02
+  mesh           1.88
+  links          0.70
+  lists          0.32
+  fill           0.10
+  total          2.99   (3.20 when each step waits)
+  Basilisk      37.95
+  after 44 calls: 97% of the ids are in use, laplacian 0.0631 ms, with new ids 0.0630 ms
+
+adapt_wavelet, moving front, level 8, double, CPU x8 (ms)
+708100 leaves, 1245296 cells; 3784 refined, 3796 coarsened at each call (4.8% of the leaves)
+  error          0.42
+  copy           0.06
+  mesh           8.09
+  links          2.32
+  lists          1.13
+  fill           0.21
+  total         11.97   (12.23 when each step waits)
+  Basilisk     155.90
+  after 44 calls: 98% of the ids are in use, laplacian 0.2224 ms, with new ids 0.2008 ms
+
+arithmetic only: float 13749, double 187 Gflop/s
+
+=== 2026-12-28 06:36  2dcf033 adapt_wavelet() on the GPU, links and lists built on (+ uncommitted changes)
+NVIDIA RTX A3000 Laptop GPU, 595.112.07, 11th Gen Intel(R) Core(TM) i9-11950H @ 2.60GHz
+load before: CPU 2.56, GPU 0 %
+
+level 6: 58192 leaves, 103344 cells (ms)
+              GPU float GPU double     CPU x8     CPU x1   double/float  CPU x8/GPU double
+boundary         0.0295     0.0426      0.130      0.650   1.44          3.0
+laplacian        0.0038     0.0190      0.063      0.405   5.00          3.3
+heat-step        0.0358     0.0657      0.104      0.619   1.84          1.6
+gradient         0.0099     0.0303      0.088      0.558   3.06          2.9
+matching         0.0070     0.0079      0.015      0.053   1.13          1.9
+divergence       0.0034     0.0132      0.053      0.318   3.88          4.0
+flux-step        0.0662     0.1084      0.248      1.285   1.64          2.3
+poisson          3.0002     5.0982     12.087     52.372   1.70          2.4
+remesh          11.1237    11.6355     15.764     14.798   1.05          1.4
+lists            2.5964     2.6538      8.139      7.610   1.02          3.1
+remesh+lists    13.9153    14.2273     27.304     24.864   1.02          1.9
+links-upload     1.8202     1.8456      0.000      0.000   1.01          0.0
+
+level 7: 463352 leaves, 665136 cells (ms)
+              GPU float GPU double     CPU x8     CPU x1   double/float  CPU x8/GPU double
+boundary         0.0633     0.0909      3.719      8.082   1.44          40.9
+laplacian        0.0360     0.1249      4.592      8.570   3.47          36.8
+heat-step        0.1286     0.2668      8.256     14.148   2.07          30.9
+gradient         0.0922     0.1745      4.373      9.031   1.89          25.1
+matching         0.0070     0.0080      0.044      0.379   1.14          5.5
+divergence       0.0474     0.0824      4.017      7.366   1.74          48.8
+flux-step        0.2414     0.4104     12.072     22.382   1.70          29.4
+poisson          8.9770    17.0350    470.338    904.114   1.90          27.6
+remesh          92.0040    94.1090    127.902    123.566   1.02          1.4
+lists           15.4200    14.8087     70.906     70.993   0.96          4.8
+remesh+lists   108.6760   108.3420    209.503    202.192   1.00          1.9
+links-upload    16.4030    15.6000      0.000      0.000   0.95          0.0
+
+level 8: 3700992 leaves, 4748208 cells (ms)
+              GPU float GPU double     CPU x8     CPU x1   double/float  CPU x8/GPU double
+boundary         0.2020     0.3193     35.519     59.485   1.58          111.2
+laplacian        0.2604     0.9551     45.521     72.066   3.67          47.7
+heat-step        0.7051     1.6956     82.465    114.105   2.40          48.6
+gradient         0.6451     1.2803     41.500     71.900   1.98          32.4
+matching         0.0193     0.0289      1.227      3.816   1.50          42.4
+divergence       0.3471     0.6215     39.866     60.669   1.79          64.1
+flux-step        1.4569     2.6709    119.768    180.091   1.83          44.8
+poisson         51.8170   116.6280   5763.527   9337.188   2.25          49.4
+remesh         699.8850   718.1590   1219.679   1190.454   1.03          1.7
+lists           96.2640    94.5220    537.083    551.155   0.98          5.7
+remesh+lists   818.4970   805.5470   1620.446   1624.625   0.98          2.0
+links-upload   104.4010   104.9170      0.000      0.000   1.00          0.0
+
+adapt_wavelet, moving front, level 6, double, CPU x8 (ms)
+46740 leaves, 90672 cells; 284 refined, 252 coarsened at each call (4.9% of the leaves)
+  error          0.09
+  copy           0.01
+  mesh           0.37
+  links          0.27
+  lists          0.11
+  fill           0.07
+  total          0.91   (0.92 when each step waits)
+  Basilisk       8.54
+  after 44 calls: 97% of the ids are in use, laplacian 0.0168 ms, with new ids 0.0168 ms
+
+adapt_wavelet, moving front, level 7, double, CPU x8 (ms)
+182036 leaves, 325616 cells; 996 refined, 912 coarsened at each call (4.6% of the leaves)
+  error          0.16
+  copy           0.03
+  mesh           1.60
+  links          0.56
+  lists          0.32
+  fill           0.10
+  total          2.66   (2.76 when each step waits)
+  Basilisk      33.56
+  after 44 calls: 97% of the ids are in use, laplacian 0.0595 ms, with new ids 0.0598 ms
+
+adapt_wavelet, moving front, level 8, double, CPU x8 (ms)
+708100 leaves, 1245296 cells; 3784 refined, 3796 coarsened at each call (4.8% of the leaves)
+  error          0.41
+  copy           0.06
+  mesh           7.11
+  links          1.89
+  lists          1.10
+  fill           0.21
+  total         10.53   (10.79 when each step waits)
+  Basilisk     146.84
+  after 44 calls: 98% of the ids are in use, laplacian 0.2058 ms, with new ids 0.1977 ms
+
+arithmetic only: float 13751, double 187 Gflop/s
+
+=== 2026-12-28 06:54  2dcf033 adapt_wavelet() on the GPU, links and lists built on (+ uncommitted changes)
+NVIDIA RTX A3000 Laptop GPU, 595.112.07, 11th Gen Intel(R) Core(TM) i9-11950H @ 2.60GHz
+load before: CPU 1.60, GPU 0 %
+
+level 6: 58192 leaves, 103344 cells (ms)
+              GPU float GPU double     CPU x8     CPU x1   double/float  CPU x8/GPU double
+boundary         0.0295     0.0427      0.136      0.634   1.45          3.2
+laplacian        0.0038     0.0190      0.063      0.414   5.00          3.3
+heat-step        0.0358     0.0662      0.094      0.619   1.85          1.4
+gradient         0.0100     0.0300      0.088      0.547   3.00          2.9
+matching         0.0070     0.0079      0.015      0.053   1.13          1.9
+divergence       0.0033     0.0132      0.050      0.314   4.00          3.8
+flux-step        0.0651     0.1087      0.232      1.261   1.67          2.1
+poisson          2.9318     4.9373     12.024     51.057   1.68          2.4
+remesh          11.9500    12.1978     15.511     14.856   1.02          1.3
+lists            2.5994     2.5909      7.420      7.413   1.00          2.9
+remesh+lists    14.5973    14.6193     26.263     24.891   1.00          1.8
+links-upload     1.2992     1.2730      0.000      0.000   0.98          0.0
+
+level 7: 463352 leaves, 665136 cells (ms)
+              GPU float GPU double     CPU x8     CPU x1   double/float  CPU x8/GPU double
+boundary         0.0636     0.0910      3.748      8.495   1.43          41.2
+laplacian        0.0346     0.1245      4.522      8.711   3.60          36.3
+heat-step        0.1269     0.2664      8.141     14.151   2.10          30.6
+gradient         0.0875     0.1748      4.377      9.028   2.00          25.0
+matching         0.0070     0.0080      0.047      0.387   1.14          5.8
+divergence       0.0452     0.0817      4.011      7.259   1.81          49.1
+flux-step        0.2350     0.4098     12.167     22.324   1.74          29.7
+poisson          8.2428    16.8455    484.000   1004.164   2.04          28.7
+remesh          96.8890    98.0260    131.689    129.618   1.01          1.3
+lists           15.1173    15.1000     72.238     72.936   1.00          4.8
+remesh+lists   111.8420   112.9120    220.248    209.007   1.01          2.0
+links-upload    11.9995    12.0000      0.000      0.000   1.00          0.0
+
+level 8: 3700992 leaves, 4748208 cells (ms)
+              GPU float GPU double     CPU x8     CPU x1   double/float  CPU x8/GPU double
+boundary         0.2025     0.3194     35.402     60.225   1.58          110.8
+laplacian        0.2480     0.9549     45.817     73.793   3.85          48.0
+heat-step        0.6929     1.6955     81.706    115.633   2.45          48.2
+gradient         0.6083     1.2806     41.923     72.345   2.11          32.7
+matching         0.0201     0.0296      1.253      3.838   1.47          42.3
+divergence       0.3331     0.6212     42.748     61.763   1.86          68.8
+flux-step        1.4076     2.6714    121.828    182.814   1.90          45.6
+poisson         44.9680   116.2410   5916.109   9512.470   2.58          50.9
+remesh         775.8270   760.4610   1248.476   1216.807   0.98          1.6
+lists           99.1760    97.8260    546.827    561.036   0.99          5.6
+remesh+lists   877.6850   846.4660   1658.774   1662.619   0.96          2.0
+links-upload    79.0650    78.6560      0.000      0.000   0.99          0.0
+
+adapt_wavelet, moving front, level 6, double, CPU x8 (ms)
+46740 leaves, 90672 cells; 284 refined, 252 coarsened at each call (4.9% of the leaves)
+  error          0.08
+  copy           0.01
+  mesh           0.37
+  links          0.24
+  lists          0.11
+  fill           0.07
+  total          0.89   (0.88 when each step waits)
+  Basilisk       8.58
+  after 44 calls: 97% of the ids are in use, laplacian 0.0168 ms, with new ids 0.0168 ms
+
+adapt_wavelet, moving front, level 7, double, CPU x8 (ms)
+182036 leaves, 325616 cells; 996 refined, 912 coarsened at each call (4.6% of the leaves)
+  error          0.16
+  copy           0.02
+  mesh           1.57
+  links          0.51
+  lists          0.31
+  fill           0.10
+  total          2.65   (2.68 when each step waits)
+  Basilisk      33.97
+  after 44 calls: 97% of the ids are in use, laplacian 0.0590 ms, with new ids 0.0590 ms
+
+adapt_wavelet, moving front, level 8, double, CPU x8 (ms)
+708100 leaves, 1245296 cells; 3784 refined, 3796 coarsened at each call (4.8% of the leaves)
+  error          0.41
+  copy           0.06
+  mesh           7.01
+  links          1.62
+  lists          1.09
+  fill           0.21
+  total          9.72   (10.40 when each step waits)
+  Basilisk     148.64
+  after 44 calls: 98% of the ids are in use, laplacian 0.2183 ms, with new ids 0.1967 ms
+
+arithmetic only: float 13670, double 187 Gflop/s
+

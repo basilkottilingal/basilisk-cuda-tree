@@ -74,13 +74,13 @@ template <typename T> static int used_differ (const Card * c, const char * name,
                                               const T * d, const T * h,
                                               int nchildren)
 {
-  int nroot = c->t->nroot, n = c->d.n, bad = 0;
+  int n = c->d.n, bad = 0;
   if (nchildren > 1)
-    n = (n - nroot)/nchildren;
+    n /= nchildren;
   std::vector<T> a (n + 1);
   CUDA (cudaMemcpy (a.data (), d, n*sizeof (T), cudaMemcpyDeviceToHost));
   for (int i = 0; i < n; i++) {
-    int id = nchildren > 1 ? nroot + i*nchildren : i;
+    int id = i*nchildren;
     bad += c->t->links.flags [id] && a [i] != h [i];
   }
   if (bad)
@@ -107,13 +107,12 @@ int our_links_differ (void * card)
   }
   /* the flags also for the ids which are not in use: zero */
   int bad = differ (d->flags, h->flags, h->n);
-  bad += used_differ (c, "level", d->level, h->level, 1);
-  bad += used_differ (c, "parent", d->parent, h->parent, 1);
+  bad += used_differ (c, "level", d->level, h->level, TREE_NCHILDREN);
+  bad += used_differ (c, "parent", d->parent, h->parent,
+                      TREE_NCHILDREN);
   bad += used_differ (c, "child", d->child, h->child, 1);
   for (int i = 0; i < dimension; i++)
-    bad += used_differ (c, "x", d->x [i], h->x [i], 1);
-  for (int i = 0; i < 2*dimension; i++)
-    bad += used_differ (c, "nbr", d->nbr [i], h->nbr [i], 1);
+    bad += used_differ (c, "x", d->x [i], h->x [i], TREE_NCHILDREN);
   for (int i = 0; i < TREE_NGROUPS; i++)
     bad += used_differ (c, "group", d->group [i], h->group [i],
                         TREE_NCHILDREN);
@@ -149,13 +148,13 @@ int our_random_changes (void * card, int n, int maxlevel)
     }
     if (coarsen)
       tree_coarsen (t, id);
-    else if (t->links.level [id] < maxlevel)
+    else if (tree_level (&t->links, id) < maxlevel)
       tree_refine (t, id);
   }
   if (n == 0)
     for (int l = TREE_MAX_DEPTH; l >= 0; l--)
       for (int id = 0; id < c->d.n; id++)
-        if (t->links.flags [id] && t->links.level [id] == l)
+        if (t->links.flags [id] && tree_level (&t->links, id) == l)
           tree_coarsen (t, id);
   int changed = tree_changes (t, NULL, NULL);
   gpu_update_links (&c->d, t);
@@ -170,7 +169,7 @@ int our_renumber (void * card)
 {
   Card * c = (Card *) card;
   Tree * t = c->t;
-  int n = family_used (t->pool), nroot = t->nroot, bad = 0;
+  int n = family_used (t->pool), bad = 0;
   std::vector<int> order (n + 1);
   if (tree_order (t, order.data ()) != n)
     return 1;
@@ -182,13 +181,13 @@ int our_renumber (void * card)
     list.push_back (&f);
   }
   gpu_renumber (t, &c->d, list);
-  bad += family_added (t->pool, NULL) || family_end (t->pool) != n || c->d.n != nroot + n*TREE_NCHILDREN;
+  bad += family_added (t->pool, NULL) || family_end (t->pool) != n || c->d.n != n*TREE_NCHILDREN;
   for (size_t i = 0; i < old.size (); i++) {
     std::vector<Real> s (c->d.n);
     gpu_field_download (s.data (), c->f [i].s, c->d.n);
     for (int id = 0; id < c->d.n; id++) {
-      int f = (id - nroot)/TREE_NCHILDREN;
-      Real a = old [i][id < nroot ? id : id + (order [f] - f)*TREE_NCHILDREN];
+      int f = id/TREE_NCHILDREN;
+      Real a = old [i][id + (order [f] - f)*TREE_NCHILDREN];
       bad += memcmp (&a, &s [id], sizeof (Real)) != 0;
     }
   }

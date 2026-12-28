@@ -12,6 +12,10 @@ Ids go level by level, in the order of the parents:
   `foreach_child()`,
 * cells which are close in space tend to have close ids.
 
+Level 0 has more ids than Basilisk has cells, as explained in
+[tree-links.h](tree-links.h): some are not used, and with periodic boundaries
+some are copies of the root. See `tree_id_is_used()` and `tree_id_is_copy()`.
+
 To be included after the grid, in a program compiled with qcc. */
 
 #include "nano-vdb.h"
@@ -55,16 +59,8 @@ static char * tree_cell_data (int l, const int * x)
 #endif
 }
 
-/**
-With periodic boundaries several indices share one cell: they must all
-return the same id. `d` is the direction being looped over. */
-
-static void tree_ids_insert (TreeIds * t, int l, int * x, int d, int id)
+static bool tree_axis_is_periodic (int d)
 {
-  if (d == dimension) {
-    nvdb_insert (&t->lookup, l, TREE_X (x), id);
-    return;
-  }
 #if dimension == 1
   const bool periodic[] = {Period.x};
 #elif dimension == 2
@@ -72,7 +68,54 @@ static void tree_ids_insert (TreeIds * t, int l, int * x, int d, int id)
 #else
   const bool periodic[] = {Period.x, Period.y, Period.z};
 #endif
-  if (!periodic[d])
+  return periodic[d];
+}
+
+static bool tree_id_is_used (const TreeIds * t, int id)
+{
+  const TreeCell * c = &t->index[id];
+  for (int d = 0; d < dimension; d++)
+    if (c->x[d] >= nvdb_width (c->level))
+      return false;
+  return true;
+}
+
+/* an image of another cell of level 0, which has its own id */
+static bool tree_id_is_copy (const TreeIds * t, int id)
+{
+  const TreeCell * c = &t->index[id];
+  if (c->level > 0 || !tree_id_is_used (t, id))
+    return false;
+  for (int d = 0; d < dimension; d++)
+    if (tree_axis_is_periodic (d) && c->x[d] != GHOSTS)
+      return true;
+  return false;
+}
+
+/* a copy of the root itself, not of one of its ghost cells */
+static inline bool tree_id_is_root_copy (const TreeIds * t, int id)
+{
+  const TreeCell * c = &t->index[id];
+  if (!tree_id_is_copy (t, id))
+    return false;
+  for (int d = 0; d < dimension; d++)
+    if (!tree_axis_is_periodic (d) && c->x[d] != GHOSTS)
+      return false;
+  return true;
+}
+
+/**
+With periodic boundaries several indices share one cell: they must all
+return the same id, except on level 0. `d` is the direction being looped
+over. */
+
+static void tree_ids_insert (TreeIds * t, int l, int * x, int d, int id)
+{
+  if (d == dimension) {
+    nvdb_insert (&t->lookup, l, TREE_X (x), id);
+    return;
+  }
+  if (l == 0 || !tree_axis_is_periodic (d))
     tree_ids_insert (t, l, x, d + 1, id);
   else {
     int xd = x[d], period = 1 << l;
@@ -96,7 +139,9 @@ static void tree_ids_append (TreeIds * t, int l, const int * x)
   int y[dimension];
   for (int d = 0; d < dimension; d++)
     y[d] = x[d];
-  tree_ids_insert (t, l, y, 0, t->n++);
+  if (tree_id_is_used (t, t->n))
+    tree_ids_insert (t, l, y, 0, t->n);
+  t->n++;
 }
 
 /**
@@ -111,28 +156,15 @@ void tree_ids_update (TreeIds * t)
   t->n = 0;
 
   /**
-  The root cell and its boundary cells. Periodic images are skipped:
-  they share the root cell. */
+  The root cell and its boundary cells, by groups of siblings as on the
+  other levels. */
 
   t->start[0] = 0;
-  int x[dimension], ncorner = 1, w = nvdb_width (0);
-  for (int d = 0; d < dimension; d++)
-    ncorner *= w;
-  for (int p = 0; p < ncorner; p++) {
-    bool image = false;
-    for (int d = dimension - 1, q = p; d >= 0; d--, q /= w)
-      x[d] = q % w;
-#if dimension >= 1
-    image |= Period.x && x[0] != GHOSTS;
-#endif
-#if dimension >= 2
-    image |= Period.y && x[1] != GHOSTS;
-#endif
-#if dimension >= 3
-    image |= Period.z && x[2] != GHOSTS;
-#endif
-    if (!image && tree_cell_data (0, x))
-      tree_ids_append (t, 0, x);
+  int x[dimension];
+  for (int id = 0; id < TREE_NGROUPS << dimension; id++) {
+    for (int d = dimension - 1, g = id >> dimension; d >= 0; d--, g /= 3)
+      x[d] = 2*(g % 3) + ((id >> (dimension - 1 - d)) & 1);
+    tree_ids_append (t, 0, x);
   }
 
   /**
@@ -143,6 +175,8 @@ void tree_ids_update (TreeIds * t)
     t->start[l + 1] = t->n;
     for (int id = t->start[l]; id < t->start[l + 1]; id++) {
       int first[dimension];
+      if (!tree_id_is_used (t, id) || tree_id_is_copy (t, id))
+	continue;
       for (int d = 0; d < dimension; d++)
 	first[d] = 2*t->index[id].x[d] - GHOSTS;
       if (tree_cell_data (l + 1, first))

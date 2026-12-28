@@ -10,9 +10,9 @@ void * our_like (const TreeLinks * h, int periodic)
   for (int i = 0; i < h->nactive; i++) {      /* by level */
     int id = h->active [i], x [dimension];
     for (int d = 0; d < dimension; d++)
-      x [d] = h->x [d][id];
+      x [d] = tree_x (h, id, d);
     if (tree_is_refined (h->flags [id]))
-      tree_refine (t, our_get (t, h->level [id], x));
+      tree_refine (t, our_get (t, tree_level (h, id), x));
   }
   tree_update (t);
   tree_commit (t);
@@ -76,32 +76,32 @@ long our_iterators (void * p)
   tree_foreach_leaf (t, id) seen [id]++;
   VISITED (h->flags [id] & TREE_NODE_LEAF);
   tree_foreach_cell (t, id) {
-    errors += h->level [id] > 0 && !seen [h->parent [id]]; /* parent first */
+    errors += tree_level (h, id) > 0 && !seen [tree_parent (h, id)]; /* parent first */
     seen [id]++;
   }
   VISITED (ACTIVE (id));
   for (int l = 0; l <= TREE_MAX_DEPTH; l++) {
     tree_foreach_level (t, l, id) seen [id]++;
-    VISITED (ACTIVE (id) && h->level [id] == l);
+    VISITED (ACTIVE (id) && tree_level (h, id) == l);
     tree_foreach_level_or_leaf (t, l, id) seen [id]++;
-    VISITED (ACTIVE (id) && (h->level [id] == l ||
-      (h->level [id] < l && (h->flags [id] & TREE_NODE_LEAF))));
+    VISITED (ACTIVE (id) && (tree_level (h, id) == l ||
+      (tree_level (h, id) < l && (h->flags [id] & TREE_NODE_LEAF))));
     tree_foreach_halo (t, l, id) seen [id]++;
-    VISITED ((h->flags [id] & TREE_NODE_IS_HALO) && h->level [id] == l);
+    VISITED ((h->flags [id] & TREE_NODE_IS_HALO) && tree_level (h, id) == l);
   }
   tree_foreach_cell (t, id)
     if (tree_is_refined (h->flags [id]))
       tree_foreach_child (t, id, child) {
-        errors += h->parent [child] != id;
+        errors += tree_parent (h, child) != id;
         seen [child]++;
       }
-  VISITED (ACTIVE (id) && h->level [id] > 0);
+  VISITED (ACTIVE (id) && tree_level (h, id) > 0);
   for (int d = 0; d < dimension; d++) {
     tree_foreach_face (t, d, id) seen [id]++;
-    VISITED (h->nbr [NBR (d, 0)][id] >= 0 &&
-             ((h->flags [id] | h->flags [h->nbr [NBR (d, 0)][id]]) &
+    VISITED (tree_beside (h, id, d, 0) >= 0 &&
+             ((h->flags [id] | h->flags [tree_beside (h, id, d, 0)]) &
               TREE_NODE_LEAF) && !tree_is_refined (h->flags [id]) &&
-             !tree_is_refined (h->flags [h->nbr [NBR (d, 0)][id]]));
+             !tree_is_refined (h->flags [tree_beside (h, id, d, 0)]));
   }
   tree_foreach_leaf (t, id) {           /* a leaf has all its neighbours */
     int n = 0;

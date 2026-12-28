@@ -1,7 +1,8 @@
 #!/bin/bash
-# Builds and runs all the tests: several at once on the CPU, then one at a time
-# for those which use the graphics card. Everything is built in a temporary folder, with a copy of ../ and of this folder: nothing is written
-# here or in src/.
+# Builds and runs all the tests: several at once on the CPU, then those which use
+# the graphics card: they are compiled together, but run one at a time.
+# Everything is built in a temporary folder, with a copy of ../ and of this
+# folder: nothing is written here or in src/.
 #
 # usage: ./test.sh [-v] [gpu|nogpu] [name]
 #   -v      show the output of all the tests, not only of those which fail
@@ -22,12 +23,15 @@ for arg in "$@"; do
     -v)    verbose=1 ;;
     gpu)   cpu=0 ;;
     nogpu) gpu=0 ;;
-    -*)    sed -n '2,12s/^# \?//p' "${0##*/}"; exit 1 ;;
+    -*)    sed -n '2,13s/^# \?//p' "${0##*/}"; exit 1 ;;
     *)     only=$arg ;;
   esac
 done
 
 # Each test runs in its own copy of this folder
+
+# never two programs on the card, but the tests are compiled at the same time
+card() { flock $B/card "$@"; }
 
 # the lookup table against dense arrays: dimension
 lookup() {
@@ -71,13 +75,13 @@ owntreegpu() {
   $BASILISK/qcc -O2 -Wall -DTEST_GPU=1 -disable-dimensions -grid=$2 \
     test-tree.c nano-vdb.o family-pool.o tree.o our-tree.o gpu.o -o t \
     -L$(dirname $(which nvcc))/../lib64 \
-    -lcudart_static -lstdc++ -ldl -lrt -lpthread -lm && ./t $3 $4 $5
+    -lcudart_static -lstdc++ -ldl -lrt -lpthread -lm && card ./t $3 $4 $5
 }
 
 # the lookup table in a kernel against the CPU
 kernel() {
   gcc -std=c99 -O2 -Ddimension=3 -c nano-vdb.c -o nano-vdb.o &&
-  nvcc -arch=sm_86 -O2 -Ddimension=3 test-nano-vdb.cu nano-vdb.o -o t && ./t
+  nvcc -arch=sm_86 -O2 -Ddimension=3 test-nano-vdb.cu nano-vdb.o -o t && card ./t
 }
 
 # a Basilisk mesh, looked up in a kernel: level
@@ -86,7 +90,7 @@ treegpu() {
   nvcc -arch=sm_86 -O2 -Ddimension=3 -DNVDB_NO_MAIN -c test-nano-vdb.cu -o gpu.o &&
   $BASILISK/qcc -O2 -Wall -disable-dimensions -grid=octree \
     test-tree-gpu.c nano-vdb.o gpu.o -o t -L$(dirname $(which nvcc))/../lib64 \
-    -lcudart_static -lstdc++ -ldl -lrt -lpthread -lm && ./t $1
+    -lcudart_static -lstdc++ -ldl -lrt -lpthread -lm && card ./t $1
 }
 
 # links and copies of fields: dimension grid level periodic
@@ -105,7 +109,7 @@ laplacian() {
   nvcc -arch=sm_86 -O2 $P -Ddimension=$2 -c test-neighbor.cu -o neighbor.o &&
   $BASILISK/qcc -O2 -Wall $P -DTEST_GPU=1 -disable-dimensions -grid=$3 \
     test-tree-links.c nano-vdb.o gpu.o neighbor.o -o t -L$(dirname $(which nvcc))/../lib64 \
-    -lcudart_static -lstdc++ -ldl -lrt -lpthread -lm && ./t $4 $5 $6
+    -lcudart_static -lstdc++ -ldl -lrt -lpthread -lm && card ./t $4 $5 $6
 }
 
 # the heat equation on the GPU: precision dimension grid level case steps flux
@@ -116,7 +120,7 @@ heat() {
   nvcc -arch=sm_86 -O2 $P -Ddimension=$2 -c test-heat.cu -o heat.o &&
   $BASILISK/qcc -O2 -Wall $P -disable-dimensions -grid=$3 \
     test-heat.c nano-vdb.o gpu.o heat.o -o t -L$(dirname $(which nvcc))/../lib64 \
-    -lcudart_static -lstdc++ -ldl -lrt -lpthread -lm && ./t $4 $5 $6 $7
+    -lcudart_static -lstdc++ -ldl -lrt -lpthread -lm && card ./t $4 $5 $6 $7
 }
 
 # the Poisson solver on the GPU: precision dimension grid level case
@@ -126,7 +130,7 @@ poisson() {
   nvcc -arch=sm_86 -O2 $P -Ddimension=$2 -c tree-gpu.cu -o gpu.o &&
   $BASILISK/qcc -O2 -Wall $P -disable-dimensions -grid=$3 \
     test-poisson.c nano-vdb.o gpu.o -o t -L$(dirname $(which nvcc))/../lib64 \
-    -lcudart_static -lstdc++ -ldl -lrt -lpthread -lm && ./t $4 $5
+    -lcudart_static -lstdc++ -ldl -lrt -lpthread -lm && card ./t $4 $5
 }
 
 # adapt_wavelet() on the GPU against Basilisk's: dimension grid level periodic
@@ -138,7 +142,7 @@ adapt() {
   $BASILISK/qcc -O2 -Wall -disable-dimensions -grid=$2 test-adapt.c \
     nano-vdb.o family-pool.o tree.o our-tree.o gpu.o -o t \
     -L$(dirname $(which nvcc))/../lib64 -lgomp \
-    -lcudart_static -lstdc++ -ldl -lrt -lpthread -lm && ./t $3 $4 $5
+    -lcudart_static -lstdc++ -ldl -lrt -lpthread -lm && card ./t $3 $4 $5
 }
 
 # How many tests at once: half of the cores, and 1 GB of free memory for each.
@@ -182,7 +186,6 @@ run "own tree 3D"             owntree 3 octree 5 25 0 1 3
 fi
 if [ $gpu = 1 ]; then
   wait
-  jobs=1   # never two programs on the card
   run "lookup 3D, GPU"        kernel
   run "tree 3D depth 15, GPU" treegpu 15
   run "own tree 2D, GPU"         owntreegpu 2 quadtree 7 0 90

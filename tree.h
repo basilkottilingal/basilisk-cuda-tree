@@ -55,10 +55,11 @@
     uint8_t * nrefined;              /* how many of the 3^d cells around this
                                         one (included) are refined. A cell has
                                         children if and only if this is > 0  */
-    uint8_t * stale;                 /* per family: links.nbr must be updated */
     uint8_t * changed;               /* per family: see tree_changes()       */
-    int nroot;                       /* cells of level 0, with ghost cells   */
-    int root;                        /* the one inside the domain            */
+    int nroot;                       /* TREE_NLEVEL0: the ids of level 0     */
+    int root;                        /* TREE_ROOT_ID                            */
+    int cell [TREE_NLEVEL0];         /* level 0: the cell itself, or the one of
+                                        which it is a copy: see tree-links.h */
     int periodic;                    /* bit d is set: periodic along axis d  */
     int dirty;                       /* the lists must be rebuilt            */
     int * order, maxorder;           /* for tree_update()                    */
@@ -110,13 +111,13 @@
   static inline Index tree_index (const Tree * t, int id)
   {
     Index p;
-    p.level = t->links.level [id];
-    p.i = t->links.x [0][id];
+    p.level = tree_level (&t->links, id);
+    p.i = tree_x (&t->links, id, 0);
     #if dimension > 1
-    p.j = t->links.x [1][id];
+    p.j = tree_x (&t->links, id, 1);
     #endif
     #if dimension > 2
-    p.k = t->links.x [2][id];
+    p.k = tree_x (&t->links, id, 2);
     #endif
     return p;
   }
@@ -167,8 +168,8 @@
      too fine in it or around it. */
   int    tree_coarsen (Tree * t, int id);
 
-  /* Rebuilds the lists and links.nbr, if the mesh has changed. All the other
-     links, and tree_neighbor(), are always up to date. */
+  /* Rebuilds the lists, if the mesh has changed. The links, and thus
+     tree_neighbor(), are always up to date. */
   void   tree_update  (Tree * t);
 
   /* The ids which were freed can be given again. To be called when nobody

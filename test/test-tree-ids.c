@@ -13,7 +13,7 @@ static long checks = 0, failures = 0;
 static void check (TreeIds * t, const char * name)
 {
   /* Every possible index of every level: same cell as Basilisk, or none */
-  long roots = 1, children = 0;
+  long roots = 0, children = 0;
   for (int l = 0; l <= depth(); l++) {
     int w = nvdb_width (l), x[dimension];
     long size = 1;
@@ -36,15 +36,21 @@ static void check (TreeIds * t, const char * name)
   }
 
   /* As many ids as allocated cells: with the above, one id per cell */
-  int w = nvdb_width (0);
-  roots *= Period.x ? 1 : w;
-#if dimension > 1
-  roots *= Period.y ? 1 : w;
-#endif
-#if dimension > 2
-  roots *= Period.z ? 1 : w;
-#endif
-  CHECK (t->n == roots + children);
+  long copies = 0, images = 1, inside = 1;
+  for (int d = 0; d < dimension; d++) {
+    inside *= tree_axis_is_periodic (d) ? 1 : nvdb_width (0);
+    images *= nvdb_width (0);
+  }
+  for (int id = 0; id < t->n; id++) {
+    CHECK (tree_id_is_used (t, id) || t->index[id].level == 0);
+    if (tree_id_is_copy (t, id))
+      copies++;
+    else if (tree_id_is_used (t, id) && t->index[id].level == 0)
+      roots++;
+  }
+  CHECK (roots == inside && copies == images - inside);
+  CHECK (t->start[1] == TREE_NGROUPS << dimension);
+  CHECK (t->n == t->start[1] + children);
 
   /* From each leaf, using Basilisk's own neighbour, parent and child */
   long leaves = 0, missing2 = 0;

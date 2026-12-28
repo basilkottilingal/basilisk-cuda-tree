@@ -1,5 +1,5 @@
 /**
-# Checks tree_neighbor() on the GPU, and times it against the 2*dimension links
+# Checks tree_neighbor() on the GPU, and times it against tree_beside()
 
 Used by test-tree-links.c */
 
@@ -27,6 +27,14 @@ NVDB_FN int move (const TreeLinks * t, int id, const int * o)
 #endif
 }
 
+/* the 2*dimension cells which touch the faces, one after the other */
+__global__ void find_beside (TreeLinks t, int d, int side, int * out)
+{
+  int id = blockIdx.x*blockDim.x + threadIdx.x;
+  if (id < t.n)
+    out [id] = tree_beside (&t, id, d, side);
+}
+
 struct Offset { int o [3]; };
 
 __global__ void find (TreeLinks t, Offset a, int * out)
@@ -51,16 +59,26 @@ extern "C" int gpu_neighbor_errors (const TreeLinks * d, const TreeLinks * h)
     for (int id = 0; id < h->n; id++)
       errors += r [id] != move (h, id, a.o);
   }
+  for (int i = 0; i < 2*dimension; i++) {
+    find_beside<<<BLOCKS (h->n), THREADS>>> (*d, i/2, i % 2, out);
+    CUDA (cudaMemcpy (r.data(), out, h->n*sizeof (int),
+                      cudaMemcpyDeviceToHost));
+    int o [3] = {0, 0, 0};
+    o [i/2] = 2*(i % 2) - 1;
+    for (int id = 0; id < h->n; id++)
+      errors += r [id] != tree_beside (h, id, i/2, i % 2) ||
+        r [id] != move (h, id, o);
+  }
   CUDA (cudaFree (out));
   return errors;
 }
 
-/* ways to reach a neighbour: one link after the other, or by groups */
+/* ways to reach a neighbour: one step after the other, or at once */
 struct Hops {
   __device__ static int get (const TreeLinks & t, int id, const int * o) {
     for (int d = 0; d < dimension; d++)
       for (int s = o [d]; s != 0; s += s > 0 ? -1 : 1)
-        id = t.nbr [NBR (d, s > 0)][id];
+        id = tree_beside (&t, id, d, s > 0);
     return id;
   }
 };
@@ -77,7 +95,7 @@ __global__ void narrow (TreeLinks t, const Real * p, Real * out, Real L0)
   int i = blockIdx.x*blockDim.x + threadIdx.x;
   if (i < t.nleaves) {
     int id = t.leaves [i];
-    Real Delta = L0/(1 << t.level [id]), sum = 0;
+    Real Delta = L0/(1 << tree_level (&t, id)), sum = 0;
     for (int d = 0; d < dimension; d++)
       for (int s = -1; s <= 1; s += 2) {
         int o [3] = {0, 0, 0};
@@ -156,7 +174,7 @@ extern "C" int gpu_neighbor_bench (const TreeLinks * d, const Real * p,
       for (int id : leaves)
         errors += a [id] != b [id];
     }
-    printf ("  %-9s: %.4f ms with the links, %.4f ms with the groups\n",
+    printf ("  %-9s: %.4f ms with tree_beside(), %.4f ms with tree_neighbor()\n",
             c.name, 1e3*hops, 1e3*groups);
   }
   CUDA (cudaFree (out));

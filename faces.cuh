@@ -26,8 +26,8 @@ __global__ void face_gradient (TreeLinks t, int d, const Real * p, Real * g,
 {
   int i = blockIdx.x*blockDim.x + threadIdx.x;
   if (i < t.nfaces [d]) {
-    int id = t.faces [d][i], left = t.nbr [NBR (d, 0)][id];
-    g [id] = (p [id] - p [left])*((1 << t.level [id])/L0);
+    int id = t.faces [d][i], left = tree_beside (&t, id, d, 0);
+    g [id] = (p [id] - p [left])*((1 << tree_level (&t, id))/L0);
   }
 }
 
@@ -56,8 +56,8 @@ __global__ void divergence (TreeLinks t, FaceField f, Real * out, Real L0)
     int id = t.leaves [i];
     Real sum = 0;
     for (int d = 0; d < dimension; d++)
-      sum += f.x [d][t.nbr [NBR (d, 1)][id]] - f.x [d][id];
-    out [id] = sum*((1 << t.level [id])/L0);
+      sum += f.x [d][tree_beside (&t, id, d, 1)] - f.x [d][id];
+    out [id] = sum*((1 << tree_level (&t, id))/L0);
   }
 }
 

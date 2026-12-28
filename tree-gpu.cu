@@ -48,27 +48,27 @@ static void upload_edges (HyperEdges * d, const HyperEdges * h)
 
 static int ngroups (const TreeLinks * t)
 {
-  return (t->n - t->start [1])/TREE_NCHILDREN;
+  return t->n/TREE_NCHILDREN;
 }
 
 void gpu_links_upload (TreeLinks * d, const TreeLinks * h)
 {
   if (h->n > d->max) {
     d->max = h->max;
-    for (int i = 0; i < 2*dimension; i++)
-      renew (&d->nbr [i], d->max);
-    renew (&d->parent, d->max);
+    int maxfamily = d->max/TREE_NCHILDREN + 1;
+    renew (&d->parent, maxfamily);
     renew (&d->child, d->max);
     for (int i = 0; i < dimension; i++)
-      renew (&d->x [i], d->max), renew (&d->faces [i], d->max);
+      renew (&d->x [i], maxfamily), renew (&d->faces [i], d->max);
     for (int i = 0; i < TREE_NGROUPS; i++)
-      renew (&d->group [i], d->max/TREE_NCHILDREN + 1);
+      renew (&d->group [i], maxfamily);
     renew (&d->leaves, d->max);
     renew (&d->active, d->max);
     renew (&d->flags, d->max);
-    renew (&d->level, d->max);
+    renew (&d->level, maxfamily);
   }
   d->n = h->n;
+  d->periodic = h->periodic;
   d->nleaves = h->nleaves;
   d->nactive = h->nactive;
   d->nhalo = h->nhalo;
@@ -78,12 +78,10 @@ void gpu_links_upload (TreeLinks * d, const TreeLinks * h)
     d->leafstart [l] = h->leafstart [l];
     d->activestart [l] = h->activestart [l];
   }
-  for (int i = 0; i < 2*dimension; i++)
-    upload (d->nbr [i], h->nbr [i], h->n);
-  upload (d->parent, h->parent, h->n);
+  upload (d->parent, h->parent, ngroups (h));
   upload (d->child, h->child, h->n);
   for (int i = 0; i < dimension; i++)
-    upload (d->x [i], h->x [i], h->n);
+    upload (d->x [i], h->x [i], ngroups (h));
   for (int i = 0; i < dimension; i++) {
     d->nfaces [i] = h->nfaces [i];
     upload (d->faces [i], h->faces [i], h->nfaces [i]);
@@ -96,13 +94,11 @@ void gpu_links_upload (TreeLinks * d, const TreeLinks * h)
     upload_edges (&d->edges [i], &h->edges [i]);
   d->halo = d->edges [TREE_PROLONGATION].target;
   upload (d->flags, h->flags, h->n);
-  upload (d->level, h->level, h->n);
+  upload (d->level, h->level, ngroups (h));
 }
 
 void gpu_links_free (TreeLinks * d)
 {
-  for (int i = 0; i < 2*dimension; i++)
-    CUDA (cudaFree (d->nbr [i]));
   CUDA (cudaFree (d->parent));
   CUDA (cudaFree (d->child));
   for (int i = 0; i < dimension; i++) {
@@ -154,10 +150,8 @@ int gpu_links_differ (const TreeLinks * d, const TreeLinks * h)
     d->nactive != h->nactive;
   if (bad)
     return bad;
-  for (int i = 0; i < 2*dimension; i++)
-    bad += differ (d->nbr [i], h->nbr [i], h->n);
   for (int i = 0; i < dimension; i++)
-    bad += differ (d->x [i], h->x [i], h->n);
+    bad += differ (d->x [i], h->x [i], ngroups (h));
   for (int i = 0; i < dimension; i++)
     bad += d->nfaces [i] != h->nfaces [i] ||
       differ (d->faces [i], h->faces [i], h->nfaces [i]);
@@ -165,10 +159,10 @@ int gpu_links_differ (const TreeLinks * d, const TreeLinks * h)
     bad += differ (d->group [i], h->group [i], ngroups (h));
   for (int i = 0; i < TREE_NEDGES; i++)
     bad += edges_differ (&d->edges [i], &h->edges [i]);
-  bad += differ (d->parent, h->parent, h->n);
+  bad += differ (d->parent, h->parent, ngroups (h));
   bad += differ (d->child, h->child, h->n);
   bad += differ (d->flags, h->flags, h->n);
-  bad += differ (d->level, h->level, h->n);
+  bad += differ (d->level, h->level, ngroups (h));
   bad += differ (d->leaves, h->leaves, h->nleaves);
   bad += differ (d->active, h->active, h->nactive);
   bad += differ (d->halo, h->halo, h->nhalo);
@@ -214,9 +208,10 @@ __global__ void laplacian (TreeLinks t, const Real * p, Real * out, Real L0)
   int i = blockIdx.x*blockDim.x + threadIdx.x;
   if (i < t.nleaves) {
     int id = t.leaves [i];
-    Real Delta = L0/(1 << t.level [id]), sum = 0;
-    for (int d = 0; d < 2*dimension; d++)
-      sum += p [t.nbr [d][id]];
+    Real Delta = L0/(1 << tree_level (&t, id)), sum = 0;
+    for (int d = 0; d < dimension; d++)
+      for (int side = 0; side <= 1; side++)
+        sum += p [tree_beside (&t, id, d, side)];
     out [id] = (sum - 2*dimension*p [id])/(Delta*Delta);
   }
 }

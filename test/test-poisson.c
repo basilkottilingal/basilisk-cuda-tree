@@ -116,7 +116,7 @@ int main (int argc, char * argv[])
   if (test == 1) { // the solution is known up to a constant
     for (int i = 0; i < h.nleaves; i++) {
       int id = h.leaves[i];
-      double dv = pow (L0/(1 << h.level[id]), dimension);
+      double dv = pow (L0/(1 << tree_level (&h, id)), dimension);
       shift += (r[id] - e[id])*dv, v += dv;
     }
     shift /= v;
@@ -127,8 +127,8 @@ int main (int argc, char * argv[])
     error = max(error, fabs (r[id] - shift - e[id]));
     amax = max(amax, fabs (r[id]));
   }
-  printf ("  levels %d-%d, %d leaves, %d cells\n", h.level[h.leaves[0]],
-	  h.level[h.leaves[h.nleaves - 1]], h.nleaves, h.n);
+  printf ("  levels %d-%d, %d leaves, %d cells\n", tree_level (&h, h.leaves[0]),
+	  tree_level (&h, h.leaves[h.nleaves - 1]), h.nleaves, h.n);
   printf ("  GPU: %d iterations, residual %.6e -> %.6e, nrelax %d, %.2f ms\n",
 	  s.i, s.resb, s.resa, s.nrelax, 1e3*gpu);
   printf ("  CPU: %d iterations, residual %.6e -> %.6e, nrelax %d, %.2f ms "

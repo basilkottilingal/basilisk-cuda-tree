@@ -59,16 +59,37 @@
     uint8_t * side;                  // for TREE_BOUNDARY, NULL for the others
   } HyperEdges;
 
+  /**
+  ## Level 0
+
+  It has the root cell, two layers of ghost cells, and one more layer on the
+  right which is never used (flags 0). The indices thus go from 0 to 5 along
+  each axis, instead of 4, and make 3^dimension groups of siblings, as on the
+  other levels: tree_neighbor() does not need to know the level.
+
+      index:   0 1 | 2 3 | 4 5         r: root, g: ghost cells
+               g g | r g | g -         -: not used
+
+  Along the axes which are periodic the ghost cells are copies of the root:
+  they have the same child, and boundary() gives them the same value. On the
+  other levels the groups on the two sides are simply neighbours. */
+
+  #define TREE_NLEVEL0  (TREE_NGROUPS << dimension)          /* ids of level 0 */
+  #define TREE_ROOT_ID  ((TREE_NGROUPS/2) << dimension)      /* id of the root */
+
   typedef struct {
     int n, max;                      // cells in use, cells allocated
+    int periodic;                    // bit d: periodic along axis d
     int start[TREE_MAX_DEPTH + 2];   // first id of each level
-    int * nbr[2*dimension];          // neighbour ids, -1 if none
-    int * group[TREE_NGROUPS];       // see tree_neighbor(). Per 2^d siblings
-    int * parent, * child;           // child: first of the 2^dimension
+    int * child;                     // first of the 2^dimension, or -1
     uint8_t * flags;                 // TREENodeFlags
-    uint8_t * level;                 // for Delta, as leaves mix levels
-    uint16_t * x[dimension];         // i, j, k, ghost cells included:
-                                     // x = (i - GHOSTS + 0.5)*Delta + X0
+
+    /* one value for each family of 2^dimension siblings, at id >> dimension */
+    int * group[TREE_NGROUPS];       // see tree_neighbor()
+    int * parent;                    // see tree_parent()
+    uint8_t * level;                 // see tree_level()
+    uint16_t * x[dimension];         // i, j, k of the first one: see tree_x()
+
     int * leaves, nleaves;           // ids of the leaves, by level
     int leafstart[TREE_MAX_DEPTH + 2]; // first entry in leaves of each level
     int * active, nactive;           // leaves and refined cells, by level
@@ -88,6 +109,37 @@
                       TREE_NODE_IS_BOUNDARY));
   }
 
+  /**
+  ## What the siblings share
+
+  The level, the parent and the indices are stored once per family. The first
+  index of a family is always even, 2*i - GHOSTS, so the last bit of the index
+  of a cell is known without reading it: tree_half(). */
+
+  NVDB_FN int tree_level (const TreeLinks * t, int id)
+  {
+    return t->level[id >> dimension];
+  }
+
+  /* -1 on level 0 */
+  NVDB_FN int tree_parent (const TreeLinks * t, int id)
+  {
+    return t->parent[id >> dimension];
+  }
+
+  /* Which half of its parent the cell is in, along axis d: 0 on the left, 1 on
+     the right. In Basilisk child.x is -1 or 1 */
+  NVDB_FN int tree_half (int id, int d)
+  {
+    return (id >> (dimension - 1 - d)) & 1;
+  }
+
+  /* i, j or k, ghost cells included: x = (i - GHOSTS + 0.5)*Delta + X0 */
+  NVDB_FN int tree_x (const TreeLinks * t, int id, int d)
+  {
+    return t->x[d][id >> dimension] + tree_half (id, d);
+  }
+
   /* A face field: x[d][id] is the face on the left of cell id along axis d */
   typedef struct { Real * x[dimension]; } FaceField;
 
@@ -95,7 +147,8 @@
   ## Neighbours up to two cells away, diagonals included
 
   The id of the cell at (dx, dy, dz) from cell id, on the same level, or -1.
-  Each offset is between -2 and 2.
+  Each offset is between -2 and 2. From a ghost cell of level 0 it can also be
+  one of the cells which are not used: their flags are 0.
 
   The 2^d siblings have consecutive ids and are two cells wide, so such a
   step ends in the same group of siblings, or in one which touches it.
@@ -104,21 +157,27 @@
   NVDB_FN int tree_neighbor (const TreeLinks * t, int id, TREE_DARGS)
   {
     const int o[] = { TREE_DIDX };
-    int g = id - t->start[1];
-    if (g < 0) {        /* level 0 is not made of groups: walk along each axis */
-      for (int d = 0; d < dimension; d++)
-        for (int s = o[d]; s != 0 && id >= 0; s += s > 0 ? -1 : 1)
-          id = t->nbr[NBR (d, s > 0)][id];
-      return id;
-    }
-    int c = g & (TREE_NCHILDREN - 1), dir = 0, sibling = 0;
+    int c = id & (TREE_NCHILDREN - 1), dir = 0, sibling = 0;
     for (int d = 0; d < dimension; d++) {
       int a = ((c >> (dimension - 1 - d)) & 1) + o[d];    /* from -2 to 3 */
       dir = 3*dir + (a >> 1) + 1;                 /* group on the left: 0 */
       sibling = 2*sibling + (a & 1);
     }
-    int first = t->group[dir][g >> dimension];
+    int first = t->group[dir][id >> dimension];
     return first < 0 ? -1 : first + sibling;
+  }
+
+  /* The next cell along axis d: on its left (side 0) or on its right (side 1).
+     The same as tree_neighbor(), but faster when nothing else is needed: half of
+     these cells are siblings, and then nothing is read. */
+  NVDB_FN int tree_beside (const TreeLinks * t, int id, int d, int side)
+  {
+    int e = dimension - 1 - d, bit = 1 << e, step = e == 0 ? 1 : e == 1 ? 3 : 9;
+    if (((id >> e) & 1) != side)                    /* 0: it is on the left */
+      return id ^ bit;
+    int first = t->group[TREE_NGROUPS/2 + (side ? step : - step)]
+      [id >> dimension];
+    return first < 0 ? -1 : first + ((id ^ bit) & (TREE_NCHILDREN - 1));
   }
 
   /* The cell at offset o from cell id, only along the axes which are in `axes`:
@@ -138,14 +197,17 @@
 
   /* The cell inside the domain which gives its value to the ghost cell id, and
      the sides crossed, or -1 if it is too far. As in box_boundary_level() of
-     Basilisk, but without mask(). */
+     Basilisk, but without mask(). On level 0 it is always the root, also for
+     its copies: they cross no side. */
   NVDB_FN int tree_mirror (const TreeLinks * h, int id, uint8_t * side)
   {
-    int o [dimension], axes = 0, distance = 0, n = 1 << h->level [id];
+    int o [dimension], axes = 0, distance = 0, n = 1 << tree_level (h, id);
     *side = 0;
     for (int d = 0; d < dimension; d++) {
-      int i = h->x [d][id] - GHOSTS, out = 0;
+      int i = tree_x (h, id, d) - GHOSTS, out = 0;
       o [d] = 0;
+      if (tree_level (h, id) == 0 && (h->periodic & (1 << d)))
+        continue;
       if (i < 0)
         out = - i, o [d] = 1, *side |= 1 << (2*d + 1);           /* left  */
       else if (i >= n)
@@ -157,6 +219,8 @@
     }
     if (distance > BGHOSTS)
       return -1;
+    if (tree_level (h, id) == 0)
+      return TREE_ROOT_ID;
     for (int d = 0; d < dimension; d++)
       o [d] *= distance;
     int source = tree_offset (h, id, o, axes);

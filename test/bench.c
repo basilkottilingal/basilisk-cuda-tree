@@ -210,7 +210,7 @@ int main (int argc, char * argv[])
     Pick * c = &picks[npick++];
     c->level = maxlevel - 1;
     for (int a = 0; a < dimension; a++)
-      c->x[a] = h.x[a][h.leaves[e]];
+      c->x[a] = tree_x (&h, h.leaves[e], a);
   }
 #if BENCH_GPU
   our = our_new (0, 0);
@@ -219,9 +219,9 @@ int main (int argc, char * argv[])
   for (int i = 0; i < h.nactive; i++) { // by level
     int id = h.active[i], x[dimension];
     for (int a = 0; a < dimension; a++)
-      x[a] = h.x[a][id];
+      x[a] = tree_x (&h, id, a);
     if (tree_is_refined (h.flags[id]))
-      our_refine (our, our_get (our, h.level[id], x));
+      our_refine (our, our_get (our, tree_level (&h, id), x));
   }
   our_update (our), our_commit (our);
   assert (our_links (our)->nleaves == h.nleaves);

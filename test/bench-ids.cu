@@ -78,28 +78,30 @@ static int * map_list (const int * a, const Ids & to, int n)
   return b;
 }
 
-/* siblings: they are still together */
-static TreeLinks renumber (const TreeLinks * h, const Ids & to, bool siblings)
+static TreeLinks renumber (const TreeLinks * h, const Ids & to)
 {
   TreeLinks g = *h;
-  int nroot = h->start [1], nf = (h->n - nroot)/TREE_NCHILDREN;
+  int nf = h->n/TREE_NCHILDREN;
+  Ids tof (nf);                                      /* the same, by family */
+  for (int f = 0; f < nf; f++)
+    tof [f] = to [f*TREE_NCHILDREN]/TREE_NCHILDREN;
   g.max = h->n;
   g.flags = permute (h->flags, to, h->n);
-  g.level = permute (h->level, to, h->n);
-  g.parent = permute_ids (h->parent, to, h->n);
+  g.level = permute (h->level, tof, nf + 1);
+  g.parent = permute (h->parent, tof, nf + 1);
+  for (int f = 0; f < nf; f++)
+    if (g.parent [f] >= 0)
+      g.parent [f] = to [g.parent [f]];
   g.child = permute_ids (h->child, to, h->n);
   for (int i = 0; i < dimension; i++) {
-    g.x [i] = permute (h->x [i], to, h->n);
+    g.x [i] = permute (h->x [i], tof, nf + 1);
     g.faces [i] = map_list (h->faces [i], to, h->nfaces [i]);
   }
-  for (int i = 0; i < 2*dimension; i++)
-    g.nbr [i] = permute_ids (h->nbr [i], to, h->n);
   for (int i = 0; i < TREE_NGROUPS; i++) {
     g.group [i] = (int *) calloc (nf + 1, sizeof (int));
-    for (int f = 0; f < nf && siblings; f++) {
+    for (int f = 0; f < nf; f++) {
       int first = h->group [i][f];
-      g.group [i][(to [nroot + f*TREE_NCHILDREN] - nroot)/TREE_NCHILDREN] =
-        first < 0 ? -1 : to [first];
+      g.group [i][tof [f]] = first < 0 ? -1 : to [first];
     }
   }
   g.leaves = map_list (h->leaves, to, h->nleaves);
@@ -121,8 +123,6 @@ static void free_links (TreeLinks * g)
   free (g->leaves), free (g->active);
   for (int i = 0; i < dimension; i++)
     free (g->x [i]), free (g->faces [i]);
-  for (int i = 0; i < 2*dimension; i++)
-    free (g->nbr [i]);
   for (int i = 0; i < TREE_NGROUPS; i++)
     free (g->group [i]);
   for (int k = 0; k < TREE_NEDGES; k++) {
@@ -197,31 +197,38 @@ template <class F> static double best_time (F f, int repeat)
 /* the edge cut in %, for blocks of size ids */
 static double edge_cut (const TreeLinks * d, int size)
 {
-  Ids leaves (d->nleaves), nbr (d->n);
+  int nf = d->n/TREE_NCHILDREN;
+  Ids leaves (d->nleaves);
+  std::vector<Ids> group (TREE_NGROUPS, Ids (nf));
+  TreeLinks h = {};                                  /* for tree_beside() */
   CUDA (cudaMemcpy (leaves.data (), d->leaves, d->nleaves*sizeof (int),
                     cudaMemcpyDeviceToHost));
-  long cut = 0, total = 0;
-  for (int i = 0; i < 2*dimension; i++) {
-    CUDA (cudaMemcpy (nbr.data (), d->nbr [i], d->n*sizeof (int),
+  for (int i = 0; i < TREE_NGROUPS; i++) {
+    CUDA (cudaMemcpy (group [i].data (), d->group [i], nf*sizeof (int),
                       cudaMemcpyDeviceToHost));
-    for (int id : leaves)
-      if (nbr [id] >= d->start [1] && id >= d->start [1]) {
-        total++;
-        cut += (nbr [id] - d->start [1])/size != (id - d->start [1])/size;
-      }
+    h.group [i] = group [i].data ();
   }
+  long cut = 0, total = 0;
+  for (int i = 0; i < 2*dimension; i++)
+    for (int id : leaves) {
+      int n = tree_beside (&h, id, i/2, i % 2);
+      if (n >= d->start [1] && id >= d->start [1]) {
+        total++;
+        cut += n/size != id/size;
+      }
+    }
   return 100.*cut/total;
 }
 
 static double reference [NKERNEL];
 
 static void measure (const char * name, const TreeLinks * h, const Ids & to,
-                     bool siblings, bool sort, Sphere sphere)
+                     bool sort, Sphere sphere)
 {
-  TreeLinks g = renumber (h, to, siblings), d = {};
+  TreeLinks g = renumber (h, to), d = {};
   gpu_links_upload (&d, &g);
   free_links (&g);
-  if (sort && siblings)
+  if (sort)
     gpu_update_lists (&d);
   TreeField a = tree_field_new (&d), b = tree_field_new (&d);
   TreeField r = tree_field_new (&d);
@@ -231,25 +238,22 @@ static void measure (const char * name, const TreeLinks * h, const Ids & to,
   foreach_leaf (&d, L0, sphere);
   double t [NKERNEL] = {0};
   int repeat = std::max (2, (int) (4e7/d.n));
-  if (siblings)
-    gpu_boundary (&d, a.s, a.bc, L0);
+  gpu_boundary (&d, a.s, a.bc, L0);
   t [LAPLACIAN] = best_time ([&] { gpu_laplacian (&d, a.s, b.s, L0); }, repeat);
   int iterations = 0;
-  if (siblings) {
-    FaceField f = gpu_face_new (d.max);
-    t [FLUX] = best_time ([&] {
-        gpu_face_gradient (&d, a.s, f, L0);
-        gpu_flux_matching (&d, f);
-        gpu_divergence (&d, f, b.s, L0);
-      }, repeat);
-    gpu_face_free (&f);
-    t [BOUNDARY] = best_time ([&] { gpu_boundary (&d, a.s, a.bc, L0); },
-                              repeat);
-    t [POISSON] = best_time ([&] {
-        CUDA (cudaMemset (r.s, 0, d.n*sizeof (Real)));
-        iterations = gpu_poisson (&d, r.s, b.s, b.bc, 0., 1e-3, 4, L0).i;
-      }, 1);
-  }
+  FaceField f = gpu_face_new (d.max);
+  t [FLUX] = best_time ([&] {
+      gpu_face_gradient (&d, a.s, f, L0);
+      gpu_flux_matching (&d, f);
+      gpu_divergence (&d, f, b.s, L0);
+    }, repeat);
+  gpu_face_free (&f);
+  t [BOUNDARY] = best_time ([&] { gpu_boundary (&d, a.s, a.bc, L0); },
+                            repeat);
+  t [POISSON] = best_time ([&] {
+      CUDA (cudaMemset (r.s, 0, d.n*sizeof (Real)));
+      iterations = gpu_poisson (&d, r.s, b.s, b.bc, 0., 1e-3, 4, L0).i;
+    }, 1);
   printf ("  %-30s", name);
   for (int k = 0; k < NKERNEL; k++) {
     if (!reference [k])
@@ -310,9 +314,9 @@ int main (int argc, char * argv [])
       char name [40];
       memset (reference, 0, sizeof (reference));
       snprintf (name, sizeof (name), "%d steps: new", i + 1);
-      measure (name, h, from_families (h, zorder (h, true)), true, true, now);
+      measure (name, h, from_families (h, zorder (h, true)), true, now);
       snprintf (name, sizeof (name), "%d steps: aged", i + 1);
-      measure (name, h, same, true, true, now);
+      measure (name, h, same, true, now);
     }
   }
   sphere.x0 = x0, sphere.width = 2*Delta;
@@ -359,25 +363,24 @@ int main (int argc, char * argv [])
           "boundary", "poisson");
 
   std::mt19937 random (1);
-  Ids families = zorder (h, true), same (h->n), cells_only (h->n);
+  Ids families = zorder (h, true), same (h->n);
   Ids mixed = families;
   for (int i = 0; i < h->n; i++)
-    same [i] = cells_only [i] = i;
+    same [i] = i;
   std::shuffle (mixed.begin (), mixed.end (), random);
-  std::shuffle (cells_only.begin () + t->nroot, cells_only.end (), random);
 
   Ids bylevel = from_families (h, families);
   char name [40];
   snprintf (name, sizeof (name), "as they are, after %d steps", steps);
-  measure ("z-order, by level", h, bylevel, true, true, sphere);
+  measure ("z-order, by level", h, bylevel, true, sphere);
   measure ("z-order, all levels", h, from_families (h, zorder (h, false)),
-           true, true, sphere);
-  measure (name, h, same, true, true, sphere);
-  measure ("random families", h, from_families (h, mixed), true, true, sphere);
+           true, sphere);
+  measure (name, h, same, true, sphere);
+  measure ("random families", h, from_families (h, mixed), true, sphere);
 
   /* The lists of a mesh in z-order, then random ids: so the threads which are
      together are close in space, but not their ids */
-  TreeLinks z = renumber (h, bylevel, true), dz = {};
+  TreeLinks z = renumber (h, bylevel), dz = {};
   gpu_links_upload (&dz, &z);
   gpu_update_lists (&dz);
   auto download = [] (int * to, const int * from, int n) {
@@ -409,8 +412,7 @@ int main (int argc, char * argv [])
     std::shuffle (first.begin (), first.end (), random);
     mix = from_families (&z, first);
   }
-  measure ("random families, z-order lists", &z, mix, true, false, sphere);
-  measure ("random cells (not possible)", h, cells_only, false, false, sphere);
+  measure ("random families, z-order lists", &z, mix, false, sphere);
   links_free ();
   tree_free (t);
   return 0;

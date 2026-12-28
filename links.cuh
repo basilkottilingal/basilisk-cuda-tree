@@ -4,7 +4,7 @@
 The CPU decides which cells exist, and their ids. It sends the families which
 have changed, a few bytes for each. The card finds all the rest:
 
-* gpu_update_links(): child, parent, level, x, flags, group and nbr,
+* gpu_update_links(): child, parent, level, x, flags and group,
 * gpu_update_lists(): leaves, active, halo, faces and all the hyperedges.
 
 The result is the same as with tree_update() then gpu_links_upload(), also the
@@ -207,7 +207,7 @@ struct ByLevel {
   const uint8_t * flags, * level;
   int * order, base [TREE_MAX_DEPTH + 1];
   __device__ unsigned which (int id) const
-  { return flags [id] ? 1u << level [id] : 0; }
+  { return flags [id] ? 1u << level [id >> dimension] : 0; }
   __device__ void put (int l, int position, int id) const
   { order [base [l] + position] = id; }
 };
@@ -236,7 +236,7 @@ struct AllLists {
       w = 1u << BOUNDARY;
 
     for (int d = 0; d < dimension; d++) {
-      int left = t.nbr [NBR (d, 0)][id];
+      int left = tree_beside (&t, id, d, 0);
       if (left >= 0 && ((flags | t.flags [left]) & TREE_NODE_LEAF))
         w |= 1u << ((refined || tree_is_refined (t.flags [left]) ?
                      FLUX : FACES) + d);
@@ -259,9 +259,9 @@ struct AllLists {
       const HyperEdges & a = t.edges [TREE_PROLONGATION];
       int o [dimension];
       for (int d = 0; d < dimension; d++)
-        o [d] = t.x [d][id] & 1 ? 1 : -1;        /* which half of the parent */
+        o [d] = tree_half (id, d) ? 1 : -1;        /* which half of the parent */
       for (int w = 0; w < TREE_NCHILDREN; w++)
-        a.source [w][e] = tree_offset (&t, t.parent [id], o, w);
+        a.source [w][e] = tree_offset (&t, tree_parent (&t, id), o, w);
       a.target [e] = id;
     }
     else if (k == BOUNDARY) {
@@ -358,14 +358,14 @@ __global__ void remove_families (TreeLinks t, const TreeChange * list, int n)
   int i = blockIdx.x*blockDim.x + threadIdx.x;
   if (i >= n)
     return;
-  int f = list [i].family, first = t.start [1] + (f << dimension);
+  int f = list [i].family, first = f << dimension;
   if (!t.flags [first])
     return;
-  t.child [t.parent [first]] = -1;
+  t.child [t.parent [f]] = -1;
   for (int dir = 0; dir < TREE_NGROUPS; dir++) {
     int g = t.group [dir][f];
     if (g >= 0)
-      t.group [TREE_NGROUPS - 1 - dir][(g - t.start [1]) >> dimension] = -1;
+      t.group [TREE_NGROUPS - 1 - dir][g >> dimension] = -1;
   }
   for (int c = 0; c < TREE_NCHILDREN; c++)
     t.flags [first + c] = 0;
@@ -378,19 +378,18 @@ __global__ void add_families (TreeLinks t, const TreeChange * list, int n)
   int i = blockIdx.x*blockDim.x + threadIdx.x;
   if (i >= n)
     return;
-  int first = t.start [1] + (list [i].family << dimension);
+  int f = list [i].family, first = f << dimension;
   int parent = list [i].parent;
+  t.parent [f] = parent;
+  t.level [f] = tree_level (&t, parent) + 1;
+  for (int d = 0; d < dimension; d++)
+    t.x [d][f] = 2*tree_x (&t, parent, d) - GHOSTS;
   t.child [parent] = first;
   for (int c = 0; c < TREE_NCHILDREN; c++) {
     int id = first + c;
     if (!t.flags [id])
       t.child [id] = -1;
     t.flags [id] = list [i].flags [c];
-    t.parent [id] = parent;
-    t.level [id] = t.level [parent] + 1;
-    for (int d = 0; d < dimension; d++)
-      t.x [d][id] = 2*t.x [d][parent] - GHOSTS +
-        ((c >> (dimension - 1 - d)) & 1);
   }
 }
 
@@ -402,33 +401,13 @@ __global__ void link_families (TreeLinks t, const TreeChange * list, int n)
   int i = blockIdx.x*blockDim.x + threadIdx.x;
   if (i >= n)
     return;
-  int f = list [i].family, first = t.start [1] + (f << dimension);
+  int f = list [i].family, first = f << dimension;
   for (int dir = 0; dir < TREE_NGROUPS; dir++) {
     int nb = tree_neighbor_dir (&t, list [i].parent, dir);
     int g = nb < 0 ? -1 : t.child [nb];
     t.group [dir][f] = g;
     if (g >= 0)
-      t.group [TREE_NGROUPS - 1 - dir][(g - t.start [1]) >> dimension] = first;
-  }
-}
-
-/* The neighbours, for all the families, as update_nbr() in tree.c */
-__global__ void update_neighbors (TreeLinks t, int nfamily)
-{
-  int f = blockIdx.x*blockDim.x + threadIdx.x;
-  if (f >= nfamily)
-    return;
-  int first = t.start [1] + (f << dimension);
-  if (!t.flags [first])
-    return;
-  for (int d = 0, step = TREE_NGROUPS/3; d < dimension; d++, step /= 3) {
-    int bit = 1 << (dimension - 1 - d);
-    for (int side = 0; side <= 1; side++) {
-      int g = t.group [TREE_NGROUPS/2 + (side ? step : - step)][f];
-      for (int c = 0; c < TREE_NCHILDREN; c++)
-        t.nbr [NBR (d, side)][first + c] =
-          (c & bit ? 0 : 1) == side ? first + (c ^ bit) : g < 0 ? -1 : g + (c ^ bit);
-    }
+      t.group [TREE_NGROUPS - 1 - dir][g >> dimension] = first;
   }
 }
 
@@ -445,19 +424,17 @@ template <typename T> static void extend (T ** p, int n, int max)
 /* room for the ids below max */
 static void links_resize (TreeLinks * d, int max)
 {
-  int n = d->n, nfamily = (n - d->start [1]) >> dimension;
+  int n = d->n, nfamily = n >> dimension;
   int maxfamily = max/TREE_NCHILDREN + 1;
   extend (&d->flags, n, max);
-  extend (&d->level, n, max);
-  extend (&d->parent, n, max);
   extend (&d->child, n, max);
+  extend (&d->level, nfamily, maxfamily);
+  extend (&d->parent, nfamily, maxfamily);
   for (int i = 0; i < dimension; i++)
-    extend (&d->x [i], n, max);
+    extend (&d->x [i], nfamily, maxfamily);
   for (int i = 0; i < TREE_NGROUPS; i++)
     extend (&d->group [i], nfamily, maxfamily);
-  /* the rest is written again, but not nbr on level 0 */
-  for (int i = 0; i < 2*dimension; i++)
-    extend (&d->nbr [i], d->start [1], max);
+  /* the rest is written again */
   for (int i = 0; i < dimension; i++)
     renew (&d->faces [i], max);
   renew (&d->leaves, max);
@@ -472,7 +449,6 @@ static void gpu_update_links (TreeLinks * d, const Tree * t)
 {
   KERNEL_ARGUMENTS (sizeof (TreeLinks) + 16);
   int start [TREE_MAX_DEPTH + 2], n = family_ids (t->pool);
-  int nfamily = family_end (t->pool);
   std::vector<TreeChange> list (tree_changes (t, NULL, start));
   if (list.empty ())
     return;
@@ -488,7 +464,10 @@ static void gpu_update_links (TreeLinks * d, const Tree * t)
 
   at_least (&_links.changes, &_links.maxchanges, (int) list.size ());
   upload (_links.changes, list.data (), (int) list.size ());
+  /* level 0 is not in the list. link_families() needs the children of the
+     copies too */
   upload (d->flags, t->links.flags, t->nroot);
+  upload (d->child, t->links.child, t->nroot);
 
   int m = start [1];
   if (m > 0)
@@ -500,8 +479,6 @@ static void gpu_update_links (TreeLinks * d, const Tree * t)
       link_families<<<BLOCKS (m), THREADS>>> (*d, c, m);
     }
   }
-  if (nfamily > 0)
-    update_neighbors<<<BLOCKS (nfamily), THREADS>>> (*d, nfamily);
   CUDA (cudaGetLastError ());
 }
 

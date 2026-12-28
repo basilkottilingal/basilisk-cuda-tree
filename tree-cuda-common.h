@@ -99,9 +99,6 @@
   #define IJKL             IJK, level
   #define IJKLargs         IJKargs, int level
 
-  /* directions: nbr [NBR (d, 0)] is on the left along axis d, 1 on the right */
-  #define NBR(d, side)       (2*(d) + (side))
-
   typedef enum
   {
     TREE_NODE_LEAF          = 1,

@@ -15,7 +15,8 @@ static void tree_error (const char * message)
 ## Lookup
 
 With periodic boundaries several indices share one cell: they must all return
-the same id. d is the axis being looped over. id = -1 removes the cell. */
+the same id, except on level 0 where they are copies. d is the axis being looped
+over. id = -1 removes the cell. */
 
 static void lookup_set (Tree * t, int l, int * x, int d, int id)
 {
@@ -31,7 +32,7 @@ static void lookup_set (Tree * t, int l, int * x, int d, int id)
     else        nvdb_insert (&t->lookup, l, x [0], x [1], x [2], id);
 #endif
   }
-  else if (!(t->periodic & (1 << d)))
+  else if (l == 0 || !(t->periodic & (1 << d)))
     lookup_set (t, l, x, d + 1, id);
   else {
     int xd = x [d], period = 1 << l;
@@ -45,41 +46,44 @@ static void lookup_cell (Tree * t, int cell, int id)
 {
   int x [dimension];
   for (int d = 0; d < dimension; d++)
-    x [d] = t->links.x [d][cell];
-  lookup_set (t, t->links.level [cell], x, 0, id);
+    x [d] = tree_x (&t->links, cell, d);
+  lookup_set (t, tree_level (&t->links, cell), x, 0, id);
 }
 
 /**
-## Families
-
-The direction of the family on one side of another one, for tree_neighbor_dir()
-and links.group. */
-
-static int face_dir (int d, int side)
-{
-  int step = 1;
-  for (int i = d + 1; i < dimension; i++)
-    step *= 3;
-  return TREE_NGROUPS/2 + (side ? step : - step);
-}
-
-/* The families which touch f have to update links.nbr: see update_nbr() */
-static void stale_neighbors (Tree * t, int f)
-{
-  for (int d = 0; d < dimension; d++)
-    for (int side = 0; side <= 1; side++) {
-      int g = t->links.group [face_dir (d, side)][f];
-      if (g >= 0)
-        t->stale [(g - t->nroot) >> dimension] = 1;
-    }
-}
+## Families */
 
 /* The flags of cell id, or its children, are not the same any more: the card
    needs this family. See tree_changes() */
 static void touch (Tree * t, int id)
 {
   if (id >= t->nroot)
-    t->changed [(id - t->nroot) >> dimension] = 1;
+    t->changed [id >> dimension] = 1;
+}
+
+/* the cell which counts, if this one is a copy */
+static int not_a_copy (const Tree * t, int id)
+{
+  return id >= 0 && id < t->nroot ? t->cell [id] : id;
+}
+
+/* The copies of level 0 follow their cell. Only with periodic boundaries */
+static void update_copies (Tree * t)
+{
+  TreeLinks * h = &t->links;
+  if (t->periodic)
+    for (int id = 0; id < t->nroot; id++) {
+      int from = t->cell [id];
+      if (from == id)
+        continue;
+      h->child [id] = h->child [from];
+      h->flags [id] = TREE_NODE_IS_BOUNDARY |
+        (h->flags [from] & TREE_NODE_HAS_CHILDREN);
+      t->nrefined [id] = t->nrefined [from];
+      for (int s = 0; s < t->maxscalar; s++)
+        if (t->data [s])
+          t->data [s][id] = t->data [s][from];
+    }
 }
 
 /* Gives children to a cell. They are halo cells, or ghost cells if their parent
@@ -89,24 +93,25 @@ static void new_family (Tree * t, int parent)
 {
   TreeLinks * h = &t->links;
   int f = family_alloc (t->pool);        /* this can move the arrays */
-  int first = family_first (t->pool, f), l = h->level [parent] + 1;
+  int first = family_first (t->pool, f), l = tree_level (h, parent) + 1;
   uint8_t flags = h->flags [parent] & TREE_NODE_IS_BOUNDARY ?
     TREE_NODE_IS_BOUNDARY : TREE_NODE_IS_HALO;
   h->child [parent] = first;
   h->flags [parent] |= TREE_NODE_HAS_CHILDREN;
+  if (parent < t->nroot)
+    update_copies (t);     /* used below, as are their values in tree_refine() */
   touch (t, first);
   touch (t, parent);
 
+  h->level [f] = l;
+  h->parent [f] = parent;
+  for (int d = 0; d < dimension; d++)
+    h->x [d][f] = 2*tree_x (h, parent, d) - GHOSTS;
   for (int c = 0; c < TREE_NCHILDREN; c++) {
     int id = first + c;
     h->flags [id] = flags;
-    h->level [id] = l;
-    h->parent [id] = parent;
     h->child [id] = -1;
     t->nrefined [id] = 0;
-    for (int d = 0; d < dimension; d++)
-      h->x [d][id] = 2*h->x [d][parent] - GHOSTS +
-        ((c >> (dimension - 1 - d)) & 1);
     lookup_cell (t, id, id);
   }
   /* The values are zero, as in Basilisk: ghost cells can be read before the
@@ -122,21 +127,18 @@ static void new_family (Tree * t, int parent)
     int g = n < 0 ? -1 : h->child [n];
     h->group [dir][f] = g;
     if (g >= 0)
-      h->group [TREE_NGROUPS - 1 - dir][(g - t->nroot) >> dimension] = first;
+      h->group [TREE_NGROUPS - 1 - dir][g >> dimension] = first;
   }
-  t->stale [f] = 1;
-  stale_neighbors (t, f);
 }
 
 static void free_family (Tree * t, int parent)
 {
   TreeLinks * h = &t->links;
-  int first = h->child [parent], f = (first - t->nroot) >> dimension;
-  stale_neighbors (t, f);
+  int first = h->child [parent], f = first >> dimension;
   for (int dir = 0; dir < TREE_NGROUPS; dir++) {
     int g = h->group [dir][f];
     if (g >= 0)
-      h->group [TREE_NGROUPS - 1 - dir][(g - t->nroot) >> dimension] = -1;
+      h->group [TREE_NGROUPS - 1 - dir][g >> dimension] = -1;
   }
   for (int id = first; id < first + TREE_NCHILDREN; id++) {
     lookup_cell (t, id, -1);
@@ -156,7 +158,7 @@ int tree_refine (Tree * t, int id)
 {
   TreeLinks * h = &t->links;
   if (id < 0 || !(h->flags [id] & TREE_NODE_LEAF) ||
-      h->level [id] == TREE_MAX_DEPTH)
+      tree_level (h, id) == TREE_MAX_DEPTH)
     return -1;
 
   /* 2:1 balance: a halo cell next to a refined one would be too coarse. Its
@@ -164,17 +166,19 @@ int tree_refine (Tree * t, int id)
   for (int dir = 0; dir < TREE_NGROUPS; dir++) {
     int n = tree_neighbor_dir (h, id, dir);
     if (n >= 0 && (h->flags [n] & TREE_NODE_IS_HALO))
-      tree_refine (t, h->parent [n]);
+      tree_refine (t, tree_parent (h, n));
   }
 
   /* its own children first, to have them close to those of the last cell */
   if (t->nrefined [id] == 0)
     new_family (t, id);
   for (int dir = 0; dir < TREE_NGROUPS; dir++) {
-    int n = tree_neighbor_dir (h, id, dir);
+    int n = not_a_copy (t, tree_neighbor_dir (h, id, dir));
     if (n >= 0 && t->nrefined [n]++ == 0 && n != id)
       new_family (t, n);
   }
+  if (id < t->nroot)
+    update_copies (t);
 
   int first = h->child [id];
   for (int c = 0; c < TREE_NCHILDREN; c++)
@@ -209,10 +213,12 @@ int tree_coarsen (Tree * t, int id)
   touch (t, first);
   touch (t, id);
   for (int dir = 0; dir < TREE_NGROUPS; dir++) {
-    int n = tree_neighbor_dir (h, id, dir);
+    int n = not_a_copy (t, tree_neighbor_dir (h, id, dir));
     if (n >= 0 && --t->nrefined [n] == 0)
       free_family (t, n);
   }
+  if (id < t->nroot)
+    update_copies (t);
   t->dirty = 1;
   return 1;
 }
@@ -231,52 +237,56 @@ Tree * tree_new (int level, int periodic)
   t->periodic = periodic & ((1 << dimension) - 1);
   nvdb_init (&t->lookup);
 
-  /* level 0: ghost cells only along the axes which are not periodic */
-  int width [dimension];
-  t->nroot = 1;
-  for (int d = 0; d < dimension; d++) {
-    width [d] = t->periodic & (1 << d) ? 1 : nvdb_width (0);
-    t->nroot *= width [d];
-  }
+  h->periodic = t->periodic;
+  t->nroot = TREE_NLEVEL0;
+  t->root = TREE_ROOT_ID;
 
-  t->pool = family_pool_new (t->nroot, 0);
+  t->pool = family_pool_new (0, 0);
   family_attach_cells (t->pool, h->flags);
-  family_attach_cells (t->pool, h->level);
-  family_attach_cells (t->pool, h->parent);
   family_attach_cells (t->pool, h->child);
   family_attach_cells (t->pool, t->nrefined);
+  family_attach (t->pool, h->level);
+  family_attach (t->pool, h->parent);
   for (int d = 0; d < dimension; d++)
-    family_attach_cells (t->pool, h->x [d]);
-  for (int i = 0; i < 2*dimension; i++)
-    family_attach_cells (t->pool, h->nbr [i]);
+    family_attach (t->pool, h->x [d]);
   for (int dir = 0; dir < TREE_NGROUPS; dir++)
     family_attach (t->pool, h->group [dir]);
-  family_attach (t->pool, t->stale);
   family_attach (t->pool, t->changed);
-  h->start [1] = t->nroot;               /* all that tree_neighbor() needs */
+  h->start [1] = t->nroot;
 
-  for (int id = 0; id < t->nroot; id++) {
-    int inside = 1, step = 1;
-    for (int d = dimension - 1, q = id; d >= 0; d--) {
-      int i = q % width [d];
-      q /= width [d];
-      if (t->periodic & (1 << d))
-        h->nbr [NBR (d, 0)][id] = h->nbr [NBR (d, 1)][id] = id;
-      else {
-        h->nbr [NBR (d, 0)][id] = i > 0 ? id - step : -1;
-        h->nbr [NBR (d, 1)][id] = i < width [d] - 1 ? id + step : -1;
-        inside &= i == GHOSTS;
+  /* level 0: see tree-links.h. The families are 0 to TREE_NGROUPS - 1, in the
+     order of the directions, and are never freed */
+  for (int f = 0; f < TREE_NGROUPS; f++) {
+    family_alloc (t->pool);
+    h->level [f] = 0;
+    h->parent [f] = -1;
+    for (int d = 0, step = TREE_NGROUPS/3; d < dimension; d++, step /= 3)
+      h->x [d][f] = 2*(f/step % 3);
+    for (int dir = 0; dir < TREE_NGROUPS; dir++) {
+      int g = 0;
+      for (int d = 0, step = TREE_NGROUPS/3; d < dimension; d++, step /= 3) {
+        int i = f/step % 3 + dir/step % 3 - 1;
+        g = g < 0 || i < 0 || i > 2 ? -1 : 3*g + i;
       }
-      h->x [d][id] = t->periodic & (1 << d) ? GHOSTS : i;
-      step *= width [d];
+      h->group [dir][f] = g < 0 ? -1 : g << dimension;
     }
-    h->flags [id] = inside ? TREE_NODE_LEAF : TREE_NODE_IS_BOUNDARY;
-    h->level [id] = 0;
-    h->parent [id] = h->child [id] = -1;
+  }
+  for (int id = 0; id < t->nroot; id++) {
+    int used = 1, cell = 0, sibling = 0;
+    for (int d = 0; d < dimension; d++) {
+      int i = tree_x (h, id, d);
+      used &= i < nvdb_width (0);
+      if (t->periodic & (1 << d))
+        i = GHOSTS;                      /* a copy of this one */
+      cell = 3*cell + i/2, sibling = 2*sibling + i % 2;
+    }
+    t->cell [id] = used ? (cell << dimension) + sibling : id;
+    h->flags [id] = id == t->root ? TREE_NODE_LEAF :
+      used ? TREE_NODE_IS_BOUNDARY : 0;
+    h->child [id] = -1;
     t->nrefined [id] = 0;
-    lookup_cell (t, id, id);
-    if (inside)
-      t->root = id;
+    if (used)
+      lookup_cell (t, id, id);
   }
   t->dirty = 1;
 
@@ -326,7 +336,7 @@ int tree_changes (const Tree * t, TreeChange * list, int * start)
   const TreeLinks * h = &t->links;
   int n = family_end (t->pool), next [TREE_MAX_DEPTH + 2] = {0};
   /* sorted by level. There is no family of level 0: these are the removed */
-#define LEVEL(id) (h->flags [id] ? h->level [id] : 0)
+#define LEVEL(id) (h->flags [id] ? tree_level (h, id) : 0)
   for (int f = 0; f < n; f++)
     if (t->changed [f])
       next [LEVEL (family_first (t->pool, f)) + 1]++;
@@ -341,7 +351,7 @@ int tree_changes (const Tree * t, TreeChange * list, int * start)
         int first = family_first (t->pool, f);
         TreeChange * c = &list [next [LEVEL (first)]++];
         c->family = f;
-        c->parent = h->flags [first] ? h->parent [first] : -1;
+        c->parent = h->flags [first] ? tree_parent (h, first) : -1;
         memcpy (c->flags, h->flags + first, TREE_NCHILDREN);
       }
 #undef LEVEL
@@ -376,38 +386,13 @@ static void sort_by_level (Tree * t, int * start)
   int next [TREE_MAX_DEPTH + 2] = {0};
   for (int id = 0; id < h->n; id++)
     if (h->flags [id])
-      next [h->level [id] + 1]++;
+      next [tree_level (h, id) + 1]++;
   start [0] = 0;
   for (int l = 0; l <= TREE_MAX_DEPTH; l++)
     start [l + 1] = next [l + 1] += next [l];
   for (int id = 0; id < h->n; id++)
     if (h->flags [id])
-      t->order [next [h->level [id]]++] = id;
-}
-
-/* The neighbours of the cells, for the families which are new or which have
-   lost or gained a family next to them. A neighbour is either a sibling, or
-   the cell at the same place as this sibling in the family on that side. */
-static void update_nbr (Tree * t)
-{
-  TreeLinks * h = &t->links;
-  int n = family_end (t->pool);
-  for (int f = 0; f < n; f++) {
-    int first = family_first (t->pool, f);
-    if (!h->flags [first] || !t->stale [f])
-      continue;
-    t->stale [f] = 0;
-    for (int d = 0; d < dimension; d++) {
-      int bit = 1 << (dimension - 1 - d);
-      for (int side = 0; side <= 1; side++) {
-        int g = h->group [face_dir (d, side)][f];
-        int * nbr = h->nbr [NBR (d, side)] + first;
-        for (int c = 0; c < TREE_NCHILDREN; c++)
-          nbr [c] = (c & bit ? 0 : 1) == side ? first + (c ^ bit) :
-            g < 0 ? -1 : g + (c ^ bit);
-      }
-    }
-  }
+      t->order [next [tree_level (h, id)]++] = id;
 }
 
 /* empties a cache, with room for n edges */
@@ -455,9 +440,9 @@ static void update_edges (Tree * t, const int * start)
       else if (h->flags [id] & TREE_NODE_IS_HALO) {
         int o [dimension];
         for (int d = 0; d < dimension; d++)
-          o [d] = h->x [d][id] & 1 ? 1 : -1;     /* which half of the parent */
+          o [d] = tree_half (id, d) ? 1 : -1;     /* which half of the parent */
         for (int w = 0; w < TREE_NCHILDREN; w++)
-          p->source [w][p->n] = tree_offset (h, h->parent [id], o, w);
+          p->source [w][p->n] = tree_offset (h, tree_parent (h, id), o, w);
         p->target [p->n++] = id;
       }
       else if (!(h->flags [id] & TREE_NODE_LEAF)) {
@@ -490,7 +475,7 @@ static void update_faces (Tree * t, const int * start)
       for (int l = 0; l <= TREE_MAX_DEPTH; l++) {
         a->start [l] = a->n;
         for (int i = start [l]; i < start [l + 1]; i++) {
-          int id = t->order [i], left = h->nbr [NBR (d, 0)][id];
+          int id = t->order [i], left = tree_beside (h, id, d, 0);
           if (left < 0 ||
               !((h->flags [id] | h->flags [left]) & TREE_NODE_LEAF))
             continue;
@@ -522,7 +507,6 @@ void tree_update (Tree * t)
   h->max = family_first (t->pool, family_max (t->pool));
   for (int l = 2; l < TREE_MAX_DEPTH + 2; l++)
     h->start [l] = h->n;                 /* no meaning here */
-  update_nbr (t);
   sort_by_level (t, start);
 
   h->nleaves = h->nactive = 0;
@@ -554,14 +538,15 @@ int tree_order (const Tree * t, int * order)
 {
   const TreeLinks * h = &t->links;
   int n = 0;
-  for (int id = 0; id < t->nroot; id++)
-    if (h->child [id] >= 0)
-      order [n++] = (h->child [id] - t->nroot) >> dimension;
+  while (n < TREE_NGROUPS)
+    order [n] = n, n++;                               /* level 0 */
   for (int i = 0; i < n; i++) {                       /* n grows in the loop */
     int first = family_first (t->pool, order [i]);
-    for (int c = 0; c < TREE_NCHILDREN; c++)
-      if (h->child [first + c] >= 0)
-        order [n++] = (h->child [first + c] - t->nroot) >> dimension;
+    for (int id = first; id < first + TREE_NCHILDREN; id++) {
+      int child = h->child [id];
+      if (child >= 0 && tree_parent (h, child) == id)      /* not those of a copy */
+        order [n++] = child >> dimension;
+    }
   }
   return n;
 }
@@ -569,7 +554,7 @@ int tree_order (const Tree * t, int * order)
 void tree_renumber (Tree * t, const int * order)
 {
   TreeLinks * h = &t->links;
-  int n = family_used (t->pool), nroot = t->nroot, * list = NULL;
+  int n = family_used (t->pool), * list = NULL;
   if (tree_changes (t, NULL, NULL))
     tree_error ("tree_renumber: call tree_commit() before");
   int * to = (int *) malloc ((family_end (t->pool) + 1)*sizeof (int));
@@ -581,22 +566,20 @@ void tree_renumber (Tree * t, const int * order)
     to [order [f]] = f;
 
   family_renumber (t->pool, order);
-  /* the ids in the arrays. nbr will be found again from group */
-#define NEW_ID(id) ((id) < nroot ? (id) :                                  \
-                    nroot + (to [((id) - nroot) >> dimension] << dimension) \
-                    + (((id) - nroot) & (TREE_NCHILDREN - 1)))
+  /* the ids in the arrays: all per family, but not child */
+#define NEW_ID(id) ((id) < 0 ? (id) : (to [(id) >> dimension] << dimension) \
+                    + ((id) & (TREE_NCHILDREN - 1)))
   int nid = family_ids (t->pool);
   OMP_LOOP
   for (int i = 0; i < TREE_NGROUPS + 2; i++) {
     int * a = i < TREE_NGROUPS ? h->group [i] :
       i == TREE_NGROUPS ? h->parent : h->child;
-    int na = i < TREE_NGROUPS ? n : nid;
+    int na = i <= TREE_NGROUPS ? n : nid;
     for (int j = 0; j < na; j++)
       a [j] = NEW_ID (a [j]);
   }
 #undef NEW_ID
-  memset (t->stale, 1, n);
-  nvdb_renumber (&t->lookup, nroot, TREE_NCHILDREN, to);
+  nvdb_renumber (&t->lookup, 0, TREE_NCHILDREN, to);
   t->dirty = 1;
   free (to);
   free (list);
@@ -609,8 +592,8 @@ int tree_next (const Tree * t, int id)
     return h->child [id];
   /* up, as long as this is the last child */
   while (id >= t->nroot &&
-         ((id - t->nroot) & (TREE_NCHILDREN - 1)) == TREE_NCHILDREN - 1)
-    id = h->parent [id];
+         (id & (TREE_NCHILDREN - 1)) == TREE_NCHILDREN - 1)
+    id = tree_parent (h, id);
   return id < t->nroot ? -1 : id + 1;
 }
 
@@ -722,10 +705,14 @@ long tree_errors (const Tree * t)
 {
   const TreeLinks * h = &t->links;
   long errors = 0;
-  int noffset = 1, nused = t->nroot;
+  int noffset = 1, nused = 1;
   for (int d = 0; d < dimension; d++)
-    noffset *= 5;
-  for (int f = 0; f < family_end (t->pool); f++) {
+    noffset *= 5, nused *= nvdb_width (0);
+  for (int f = 0; f < TREE_NGROUPS; f++) {
+    int id = family_first (t->pool, f);
+    CHECK (family_is_used (t->pool, f));
+  }
+  for (int f = TREE_NGROUPS; f < family_end (t->pool); f++) {
     int id = family_first (t->pool, f), used = family_is_used (t->pool, f);
     nused += used*TREE_NCHILDREN;
     for (int c = 0; c < TREE_NCHILDREN; c++, id++)
@@ -740,8 +727,16 @@ long tree_errors (const Tree * t)
     n++;
     Index p = tree_index (t, id);
     CHECK (tree_get (t, p) == id);
-    CHECK (p.level == 0 ? h->parent [id] == -1 :
-           h->parent [id] == tree_get (t, index_parent (p)));
+    int from = not_a_copy (t, id);
+    if (from != id) {
+      CHECK (flags == (TREE_NODE_IS_BOUNDARY |
+                       (h->flags [from] & TREE_NODE_HAS_CHILDREN)));
+      CHECK (h->child [id] == h->child [from] && tree_parent (h, id) == -1 &&
+             t->nrefined [id] == t->nrefined [from]);
+      continue;
+    }
+    CHECK (p.level == 0 ? tree_parent (h, id) == -1 :
+           tree_parent (h, id) == tree_get (t, index_parent (p)));
     int kind = !!(flags & TREE_NODE_LEAF) + !!(flags & TREE_NODE_IS_HALO) +
       !!(flags & TREE_NODE_IS_BOUNDARY);
     CHECK (kind <= 1);
@@ -749,7 +744,8 @@ long tree_errors (const Tree * t)
     /* children, and the counter from which they depend */
     int nrefined = 0;
     tree_foreach_neighbor (t, id, i)
-      nrefined += tree_is_refined (h->flags [i]);
+      nrefined += h->flags [i] &&
+        tree_is_refined (h->flags [not_a_copy (t, i)]);
     CHECK (t->nrefined [id] == nrefined);
     CHECK ((h->child [id] >= 0) == (nrefined > 0));
     CHECK ((h->child [id] >= 0) == !!(flags & TREE_NODE_HAS_CHILDREN));
@@ -776,12 +772,13 @@ long tree_errors (const Tree * t)
 #endif
       for (int d = 0; d < dimension; d++) {
         *x [d] += o [d];
-        if (t->periodic & (1 << d))
+        if (p.level > 0 && (t->periodic & (1 << d)))
           *x [d] = GHOSTS + ((*x [d] - GHOSTS) & ((1 << p.level) - 1));
         outside |= *x [d] < 0 || *x [d] >= nvdb_width (p.level);
       }
       int m = tree_offset (h, id, o, (1 << dimension) - 1);
-      CHECK (m == (outside ? -1 : tree_get (t, q)));
+      CHECK ((m >= 0 && !h->flags [m] ? -1 : m) ==   /* or a cell not in use */
+             (outside ? -1 : tree_get (t, q)));
       /* a refined cell needs all those around it */
       int near = 1, axis = -1, naxes = 0;
       for (int d = 0; d < dimension; d++) {
@@ -792,7 +789,7 @@ long tree_errors (const Tree * t)
       if (near && tree_is_refined (flags))
         CHECK (m >= 0 && !(h->flags [m] & TREE_NODE_IS_HALO));
       if (near && naxes == 1)
-        CHECK (h->nbr [NBR (axis, o [axis] > 0)][id] == m);
+        CHECK (tree_beside (h, id, axis, o [axis] > 0) == m);
     }
   }
   int id = n;

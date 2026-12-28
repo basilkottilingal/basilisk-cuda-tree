@@ -69,11 +69,11 @@ static void check_order (void * our, TreeIds * t)
   const TreeLinks * a = our_links (our);
   int * m = make_map (our, t), last = -1, level = -1;
   for (int id = 0; id < a->n; id++) {
-    CHECK (a->flags[id]);                                    /* no holes */
-    if (!(a->flags[id] & TREE_NODE_IS_BOUNDARY)) {
-      CHECK (a->level[id] >= level);
-      if (a->level[id] > level)
-        level = a->level[id], last = -1;
+    CHECK (a->flags[id] || id < a->start[1]);                /* no holes */
+    if (a->flags[id] && !(a->flags[id] & TREE_NODE_IS_BOUNDARY)) {
+      CHECK (tree_level (a, id) >= level);
+      if (tree_level (a, id) > level)
+        level = tree_level (a, id), last = -1;
       CHECK (m[id] > last);
       last = m[id];
     }

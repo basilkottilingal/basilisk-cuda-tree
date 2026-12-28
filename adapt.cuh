@@ -126,7 +126,7 @@ __global__ void wavelet (TreeLinks t, WaveletFields w, int maxlevel,
   int i = blockIdx.x*blockDim.x + threadIdx.x;
   if (i >= a.n)
     return;
-  int id = a.target [i], first = a.source [0][i], level = t.level [first];
+  int id = a.target [i], first = a.source [0][i], level = tree_level (&t, first);
   unsigned coarse = 0, just = 0, fine = 0;
 
   for (int c = 0; c < TREE_NCHILDREN; c++) {
@@ -171,7 +171,7 @@ __global__ void wavelet (TreeLinks t, WaveletFields w, int maxlevel,
   for (int c = 0; c < TREE_NCHILDREN; c++)
     word |= (coarse >> c & 1 ? ADAPT_REFINE :
              fine >> c & 1 ? ADAPT_TOO_FINE : ADAPT_KEEP) << 2*c;
-  decisions [(first - t.start [1]) >> dimension] = word;
+  decisions [first >> dimension] = word;
 }
 
 /**
@@ -323,15 +323,15 @@ static AdaptStats adapt_wavelet (Tree * t, TreeLinks * d,
       continue;
     int first = family_first (t->pool, f);
     if (word == ADAPT_ALL_TOO_FINE) {
-      int parent = h->parent [first], g = parent - t->nroot;
-      if (g < 0)
+      int parent = h->parent [f];
+      if (parent < t->nroot)
         continue;                   /* level 0 has no error: it is kept */
-      bool all = (decisions [g >> dimension] >> 2*(g & (TREE_NCHILDREN - 1)) &
-                  3) == ADAPT_TOO_FINE;
+      bool all = (decisions [parent >> dimension] >>
+                  2*(parent & (TREE_NCHILDREN - 1)) & 3) == ADAPT_TOO_FINE;
       for (int c = 0; c < TREE_NCHILDREN; c++)
         all = all && (h->flags [first + c] & TREE_NODE_LEAF);
       if (all)
-        coarsen [h->level [parent]].push_back (parent);
+        coarsen [tree_level (h, parent)].push_back (parent);
     }
     else
       for (int c = 0; c < TREE_NCHILDREN; c++)

@@ -95,7 +95,7 @@ int main (int argc, char * argv[])
   gpu_links_upload (&d, &h);
   int lmin = maxlevel, lmax = 0;
   for (int e = 0; e < h.nleaves; e++)
-    lmin = min(lmin, h.level[h.leaves[e]]), lmax = max(lmax, h.level[h.leaves[e]]);
+    lmin = min(lmin, tree_level (&h, h.leaves[e])), lmax = max(lmax, tree_level (&h, h.leaves[e]));
   CHECK (lmax == maxlevel && lmin < lmax); // the mesh must have level jumps
 
   /* half of the largest stable time step */

@@ -54,6 +54,8 @@ int main (int argc, char * argv[])
   long failures = 0, found = 0;
   for (int m = 0; m < n; m++) {
     int * p = q + 4*(size_t) m, id = out[m];
+    if (!tree_id_is_used (&t, m/NQ))
+      continue;
     char * data = tree_cell_data (p[0], p + 1);
     bool ok = data ? id >= 0 && id < t.n &&
       tree_cell_data (t.index[id].level, t.index[id].x) == data : id == NVDB_NONE;

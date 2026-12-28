@@ -122,6 +122,9 @@ results() {
   printf '\narithmetic only: float %d, double %d Gflop/s\n\n' ${f[-1]} ${d[-1]}
 }
 
+# not while a program of test.sh runs: they use the same lock
+exec 9> ${XDG_RUNTIME_DIR:-/tmp}/gpu-tree.lock
+flock 9
 results > >(tee $B/results) || failed=1
 wait
 [ "$failed" ] && exit 1

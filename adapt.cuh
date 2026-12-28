@@ -242,6 +242,90 @@ static void adapt_free (void)
   links_free ();
 }
 
+/* Room for one decision for each family. They all start with "nothing to do".
+   Returns the number of families */
+static int decisions_new (const Tree * t)
+{
+  int nfamily = family_end (t->pool);
+  if (nfamily > _adapt.max) {
+    CUDA (cudaFree (_adapt.decisions));
+    CUDA (cudaFreeHost (_adapt.host));
+    _adapt.max = family_max (t->pool);
+    CUDA (cudaMalloc (&_adapt.decisions, _adapt.max*sizeof (uint16_t)));
+    CUDA (cudaMallocHost (&_adapt.host, _adapt.max*sizeof (uint16_t)));
+  }
+  CUDA (cudaMemset (_adapt.decisions, 0, nfamily*sizeof (uint16_t)));
+  return nfamily;
+}
+
+static void decisions_download (int nfamily)
+{
+  CUDA (cudaMemcpy (_adapt.host, _adapt.decisions, nfamily*sizeof (uint16_t),
+                    cudaMemcpyDeviceToHost));
+}
+
+/* Keeps the flags of the mesh as it is now, on the card */
+static void keep_old_flags (const TreeLinks * d)
+{
+  if (d->n > _adapt.maxwas) {
+    CUDA (cudaFree (_adapt.was));
+    _adapt.maxwas = d->max;
+    CUDA (cudaMalloc (&_adapt.was, _adapt.maxwas));
+  }
+  CUDA (cudaMemcpy (_adapt.was, d->flags, d->n, cudaMemcpyDeviceToDevice));
+}
+
+/**
+The cells to change, from the decisions on the CPU. */
+
+struct AdaptLists {
+  std::vector<int> refine, coarsen [TREE_MAX_DEPTH + 1];
+
+  /* A cell is coarsened if it is too fine, and if all its children are leaves
+     which are too fine: all this in the old mesh */
+  void set (const Tree * t, int nfamily)
+  {
+    const TreeLinks * h = &t->links;
+    const uint16_t * decisions = _adapt.host;
+    refine.clear ();
+    for (int l = 0; l <= TREE_MAX_DEPTH; l++)
+      coarsen [l].clear ();
+    for (int f = 0; f < nfamily; f++) {
+      unsigned word = decisions [f];
+      if (!word)
+        continue;
+      int first = family_first (t->pool, f);
+      if (word == ADAPT_ALL_TOO_FINE) {
+        int parent = h->parent [f];
+        if (parent < t->nroot)
+          continue;                 /* level 0 has no error: it is kept */
+        bool all = (decisions [parent >> dimension] >>
+                    2*(parent & (TREE_NCHILDREN - 1)) & 3) == ADAPT_TOO_FINE;
+        for (int c = 0; c < TREE_NCHILDREN; c++)
+          all = all && (h->flags [first + c] & TREE_NODE_LEAF);
+        if (all)
+          coarsen [tree_level (h, parent)].push_back (parent);
+      }
+      else
+        for (int c = 0; c < TREE_NCHILDREN; c++)
+          if ((word >> 2*c & 3) == ADAPT_REFINE)
+            refine.push_back (first + c);
+    }
+  }
+
+  /* From fine to coarse, as fine cells prevent coarser ones to be coarsened.
+     tree_coarsen() refuses if the 2:1 balance would be lost. Returns the number
+     of cells coarsened */
+  int do_coarsen (Tree * t) const
+  {
+    int n = 0;
+    for (int l = TREE_MAX_DEPTH; l > 0; l--)
+      for (int id : coarsen [l])
+        n += tree_coarsen (t, id);
+    return n;
+  }
+};
+
 /**
 * `t`, `d`: the tree, and its links on the card, which must be up to date. If
   the mesh is changed by something else than adapt_wavelet(), call
@@ -285,19 +369,10 @@ static AdaptStats adapt_wavelet (Tree * t, TreeLinks * d,
   /* 1. error */
   for (TreeField * f : list)
     gpu_boundary (d, f->s, f->bc, L0);
-  int nfamily = family_end (t->pool);
   int nrefined = d->edges [TREE_RESTRICTION].n;
   if (nrefined == 0)                /* only level 0: no error can be computed */
     return st;
-  if (nfamily > _adapt.max) {
-    CUDA (cudaFree (_adapt.decisions));
-    CUDA (cudaFreeHost (_adapt.host));
-    _adapt.max = family_max (t->pool);
-    CUDA (cudaMalloc (&_adapt.decisions, _adapt.max*sizeof (uint16_t)));
-    CUDA (cudaMallocHost (&_adapt.host, _adapt.max*sizeof (uint16_t)));
-  }
-  /* zero: nothing to do, for the families which are not visited */
-  CUDA (cudaMemset (_adapt.decisions, 0, nfamily*sizeof (uint16_t)));
+  int nfamily = decisions_new (t);
   WaveletFields w;
   w.n = slist.size ();
   for (int i = 0; i < w.n; i++)
@@ -308,55 +383,22 @@ static AdaptStats adapt_wavelet (Tree * t, TreeLinks * d,
   timer.step (&ms->error);
 
   /* 2. copy */
-  CUDA (cudaMemcpy (_adapt.host, _adapt.decisions, nfamily*sizeof (uint16_t),
-                    cudaMemcpyDeviceToHost));
+  decisions_download (nfamily);
   timer.step (&ms->copy);
 
-  /* 3. mesh. A cell is coarsened if it is too fine, and if all its children
-     are leaves which are too fine: all this in the old mesh. */
-  const TreeLinks * h = &t->links;
-  const uint16_t * decisions = _adapt.host;
-  std::vector<int> refine, coarsen [TREE_MAX_DEPTH + 1];
-  for (int f = 0; f < nfamily; f++) {
-    unsigned word = decisions [f];
-    if (!word)
-      continue;
-    int first = family_first (t->pool, f);
-    if (word == ADAPT_ALL_TOO_FINE) {
-      int parent = h->parent [f];
-      if (parent < t->nroot)
-        continue;                   /* level 0 has no error: it is kept */
-      bool all = (decisions [parent >> dimension] >>
-                  2*(parent & (TREE_NCHILDREN - 1)) & 3) == ADAPT_TOO_FINE;
-      for (int c = 0; c < TREE_NCHILDREN; c++)
-        all = all && (h->flags [first + c] & TREE_NODE_LEAF);
-      if (all)
-        coarsen [tree_level (h, parent)].push_back (parent);
-    }
-    else
-      for (int c = 0; c < TREE_NCHILDREN; c++)
-        if ((word >> 2*c & 3) == ADAPT_REFINE)
-          refine.push_back (first + c);
-  }
-  for (int id : refine)
+  /* 3. mesh */
+  AdaptLists lists;
+  lists.set (t, nfamily);
+  for (int id : lists.refine)
     tree_refine (t, id);            /* or not, if the balance already did it */
-  /* from fine to coarse, as fine cells prevent coarser ones to be coarsened.
-     tree_coarsen() refuses if the 2:1 balance would be lost */
-  for (int l = TREE_MAX_DEPTH; l > 0; l--)
-    for (int id : coarsen [l])
-      st.nc += tree_coarsen (t, id);
+  st.nc = lists.do_coarsen (t);
   timer.step (&ms->mesh);
   if (tree_changes (t, NULL, NULL) == 0)
     return st;                      /* the mesh is the same */
 
   /* 4. links. The old flags are kept, on the card */
   int n = d->n, nleaves = d->nleaves;
-  if (n > _adapt.maxwas) {
-    CUDA (cudaFree (_adapt.was));
-    _adapt.maxwas = d->max;
-    CUDA (cudaMalloc (&_adapt.was, _adapt.maxwas));
-  }
-  CUDA (cudaMemcpy (_adapt.was, d->flags, n, cudaMemcpyDeviceToDevice));
+  keep_old_flags (d);
   gpu_update_links (d, t);
   timer.step (&ms->links);
 

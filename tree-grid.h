@@ -2,8 +2,9 @@
 # Our tree as a grid of Basilisk
 
 The same interface as [grid/tree.h](/src/grid/tree.h), on top of
-[our own tree](tree.h). Refinement, coarsening, adapt_wavelet() and the
-boundary conditions are those of Basilisk: tree-common.h is not changed.
+[our own tree](tree.h). Refinement, coarsening and the boundary conditions are
+those of Basilisk: tree-common.h is not changed. On the card, adapt_wavelet() is
+in tree-grid-adapt.h.
 
 * A cell is found with its indices, through the lookup table: id = nvdb_get().
 * `cell` is a small structure, one for each id.
@@ -89,6 +90,7 @@ static size_t _size = 0;               /* values for each scalar */
 static long _nfamily[TREE_MAX_DEPTH + 2];  /* families of each level */
 static int * _vertices = NULL, _nvertices = 0;
 static bool _vertices_dirty = true;
+static bool _cells_dirty = false;      /* _cells is not the one of the tree */
 
 @define depth() (grid->depth)
 
@@ -341,10 +343,54 @@ The lists are those of [TreeLinks](tree-range.h), sorted by level. */
 static void update_cache_f (void);
 
 /* On the CPU the lists are only made when a loop needs them */
-#define update_cache() { if (_tree->dirty) update_cache_f(); }
+#define update_cache() { if (_tree->dirty) update_cache_f(); update_cells(); }
+
+/* adapt_wavelet() on the card (tree-grid-adapt.h) only changes the tree: this is
+   for the next loop which is done on the CPU. foreach_refined_level(): the cells
+   of the list are still leaves, as on the card */
+static void update_cells (void)
+{
+  if (!_cells_dirty)
+    return;
+  const TreeLinks * h = &_tree->links;
+  int n = family_ids (_tree->pool);
+  OMP_PARALLEL() {
+    OMP(omp for schedule(static))
+      for (int id = TREE_NLEVEL0; id < n; id++) {
+	int f = h->flags[id], up = id;
+	if (f & TREE_NODE_IS_BOUNDARY)               /* its side: from level 0 */
+	  while (up >= TREE_NLEVEL0)
+	    up = tree_parent (h, up);
+	_cells[id] = (Cell) {
+	  .flags = !f ? 0 : f & TREE_NODE_LEAF ? leaf|active :
+	  tree_is_refined (f) ? active : 0,
+	  .neighbors = f ? _tree->nrefined[id] : 0,
+	  .pid = up == id ? 0 : _cells[up].pid
+	};
+      }
+  }
+  for (int id = 0; id < TREE_NLEVEL0; id++)
+    _cells[id].neighbors = _tree->nrefined[id];
+  memset (_nfamily, 0, sizeof (_nfamily));
+  for (int id = TREE_NLEVEL0; id < n; id += TREE_NCHILDREN)
+    if (h->flags[id])
+      _nfamily[tree_level (h, id)]++;
+  _cells_dirty = false;
+}
 
 static TreeRange _cpu_range (TreeLoop loop, int l)
 {
+#if _GPU
+  if (loop == TREE_REFINED || loop == TREE_TO_COARSEN) {
+    TreeRange card_adapted (TreeLoop loop, int l, int on_card);
+    update_cells();
+    TreeRange r = card_adapted (loop, l, false);
+    if (loop == TREE_REFINED)
+      for (int i = 0; i < r.n[0]; i++)
+	_cells[r.list[0][i]].flags |= leaf;
+    return r;
+  }
+#endif
   update_cache();
   if (loop != TREE_VERTICES)
     return tree_range (&_tree->links, loop, l);
@@ -434,6 +480,16 @@ macro2 foreach_level_or_leaf (int l, char flags = 0, Reduce reductions = None) {
 
 macro2 foreach_halo_level (int l, char flags = 0, Reduce reductions = None) {
   foreach_range (TREE_HALO, l, reductions)
+    {...}
+}
+
+macro2 foreach_refined_level (int l, char flags = 0, Reduce reductions = None) {
+  foreach_range (TREE_REFINED, l, reductions)
+    {...}
+}
+
+macro2 foreach_to_coarsen (char flags = 0, Reduce reductions = None) {
+  foreach_range (TREE_TO_COARSEN, 0, reductions)
     {...}
 }
 
@@ -592,6 +648,8 @@ void reset (void * alist, double val)
 /**
 ## Changing the mesh
 
+Not for adapt_wavelet() on the card, which changes the tree itself.
+
 refine_cell() and coarsen_cell() of Basilisk call these two functions, for the
 mesh itself. They do the rest: balance, values, and the flag `leaf`. */
 
@@ -728,6 +786,7 @@ void init_grid (int n)
 
 Point locate (double xp = 0., double yp = 0., double zp = 0.)
 {
+  update_cells();
   for (int l = depth(); l >= 0; l--) {
     Point point = {0};
     point.level = l;
@@ -749,7 +808,7 @@ Point locate (double xp = 0., double yp = 0., double zp = 0.)
 
 #include "grid/variables.h"
 
-macro2 foreach_boundary (int _b, Reduce reductions = None) {
+macro2 foreach_boundary (int _b, char flags = 0, Reduce reductions = None) {
   for (int _l = depth(); _l >= 0; _l--)
     foreach_range (TREE_GHOSTS, _l, reductions) {
       POINT_VARIABLES();

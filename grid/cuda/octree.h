@@ -14,6 +14,7 @@ See compile.sh, which finds the headers and the libraries. */
 #include "../../tree-grid-gpu.h"
 #include "../../tree-grid-bc.h"
 #include "../../tree-grid-kernels.h"
+#include "../../tree-grid-adapt.h"
 
 void cuda_octree_methods() {
   own_tree_methods();

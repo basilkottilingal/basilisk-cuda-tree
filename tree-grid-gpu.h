@@ -194,11 +194,11 @@ macro2 foreach_region_stencil (coord _p, coord _box[2], coord _n,
     {...}
 }
 
-macro2 foreach_boundary_stencil (int _b, Reduce reductions,
+macro2 foreach_boundary_stencil (int _b, char flags, Reduce reductions,
 				 int _parallel, External * _externals,
 				 const char * _kernel)
 {
-  foreach_stencil_generic (0, reductions, TREE_LEAVES, 2, _externals, _kernel)
+  foreach_stencil_generic (flags, reductions, TREE_LEAVES, 2, _externals, _kernel)
     {...}
 }
 
@@ -244,6 +244,26 @@ macro2 foreach_halo_level_stencil (int _level, char flags, Reduce reductions,
     _region.level = _level;
     {...}
   }
+}
+
+macro2 foreach_refined_level_stencil (int _level, char flags, Reduce reductions,
+				      int _parallel, External * _externals,
+				      const char * _kernel)
+{
+  foreach_stencil_generic (flags, reductions, TREE_REFINED,
+			   _parallel, _externals, _kernel) {
+    _region.level = _level;
+    {...}
+  }
+}
+
+macro2 foreach_to_coarsen_stencil (char flags, Reduce reductions,
+				   int _parallel, External * _externals,
+				   const char * _kernel)
+{
+  foreach_stencil_generic (flags, reductions, TREE_TO_COARSEN,
+			   _parallel, _externals, _kernel)
+    {...}
 }
 
 macro2 foreach_boundary_level_stencil (int _level, char flags, Reduce reductions,
@@ -315,6 +335,7 @@ static void gpu_cpu_sync (scalar * list, SyncMode mode, const char * fname,
 /* Before the traversals of the tree, which can do anything */
 void tree_on_cpu (void)
 {
+  update_cells();
   if (!_card_ready)
     return;
   for (scalar s in baseblock) {

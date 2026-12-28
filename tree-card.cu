@@ -11,7 +11,7 @@ of qcc are text: they are compiled here with NVRTC, which is a part of CUDA. */
 #include <cuda.h>
 #include <nvrtc.h>
 #include "tree-gpu.cu"
-#include "links.cuh"
+#include "adapt.cuh"
 #include "tree-card.h"
 
 #define FRONT TREE_NCHILDREN            /* see FIELDS_FRONT in tree-grid.h */
@@ -28,6 +28,16 @@ static struct {
   std::vector<double> * results;
   CardStats stats;
 } _card;
+
+/* What card_refine() and card_coarsen() have to do: see Adapting */
+static struct {
+  AdaptLists lists;
+  std::vector<int> cells;               /* the cells refined, by level, and
+                                           then those to coarsen */
+  int start [TREE_MAX_DEPTH + 3];
+  int * list, maxlist;                  /* the same, on the card */
+  int nold, nchanges;
+} _refined;
 
 /**
 ## The tree */
@@ -49,8 +59,12 @@ void card_mesh (Tree * t)
 
 void card_free_mesh (void)
 {
-  if (_card.mesh)
+  if (_card.mesh) {
     gpu_links_free (&_card.links);
+    adapt_free ();
+    CUDA (cudaFree (_refined.list));
+    _refined.list = NULL, _refined.maxlist = 0;
+  }
   memset (&_card.links, 0, sizeof (TreeLinks));
   _card.mesh = false;
 }
@@ -58,6 +72,158 @@ void card_free_mesh (void)
 const TreeLinks * card_links (void)
 {
   return &_card.links;
+}
+
+/**
+## Adapting
+
+The steps of adapt.cuh, but the loops on the fields are kernels made by qcc:
+prolongation() for the error and refine() for the new cells can be any function
+of the program. */
+
+/* One thread for each refined cell: the decisions for its children, as one word.
+   This is the end of the kernel wavelet() */
+__global__ void decisions_kernel (TreeLinks t, const Real * f, int maxlevel,
+                                  uint16_t * decisions)
+{
+  const HyperEdges & a = t.edges [TREE_RESTRICTION];
+  int i = blockIdx.x*blockDim.x + threadIdx.x;
+  if (i >= a.n)
+    return;
+  int first = a.source [0][i], level = tree_level (&t, first);
+  unsigned word = 0;
+  for (int c = 0; c < TREE_NCHILDREN; c++) {
+    int decision = (int) f [first + c];
+    if (!(t.flags [first + c] & TREE_NODE_LEAF)) {      /* refined already */
+      if (level >= maxlevel)
+        decision = CARD_TOO_FINE;
+      else if (decision == CARD_REFINE)
+        decision = CARD_KEEP;
+    }
+    word |= (decision == CARD_REFINE ? ADAPT_REFINE :
+             decision == CARD_TOO_FINE ? ADAPT_TOO_FINE : ADAPT_KEEP) << 2*c;
+  }
+  decisions [first >> dimension] = word;
+}
+
+int card_decisions (Tree * t, int s, int maxlevel)
+{
+  int n = _card.links.edges [TREE_RESTRICTION].n, nfamily = decisions_new (t);
+  if (n > 0)
+    decisions_kernel<<<BLOCKS (n), THREADS>>> (_card.links,
+                                               _card.data + s*_card.size,
+                                               maxlevel, _adapt.decisions);
+  CUDA (cudaGetLastError ());
+  decisions_download (nfamily);
+  _refined.lists.set (t, nfamily);
+  size_t total = _refined.lists.refine.size ();
+  for (int l = 0; l <= TREE_MAX_DEPTH; l++)
+    total += _refined.lists.coarsen [l].size ();
+  return total;
+}
+
+/* tree_refine(), which also refines the coarser cells around for the balance.
+   Here they are done first, to have them in the list too */
+static void refine_cell (Tree * t, int id, std::vector<int> * list)
+{
+  const TreeLinks * h = &t->links;
+  if (!(h->flags [id] & TREE_NODE_LEAF) || tree_level (h, id) == TREE_MAX_DEPTH)
+    return;
+  for (int dir = 0; dir < TREE_NGROUPS; dir++) {
+    int n = tree_neighbor_dir (h, id, dir);
+    if (n >= 0 && (h->flags [n] & TREE_NODE_IS_HALO))
+      refine_cell (t, tree_parent (h, n), list);
+  }
+  if (tree_refine (t, id) >= 0)
+    list [tree_level (h, id)].push_back (id);
+}
+
+/* The cells refined are still leaves for the kernels which fill their children.
+   In refine_face_x() for example, a face is set only if the cell on its other
+   side is not refined. In Basilisk the first one of two neighbours sets the face
+   between them. Here both are refined at the same time: both set it, with the
+   same value */
+__global__ void still_leaves (uint8_t * flags, const int * list, int n)
+{
+  int i = blockIdx.x*blockDim.x + threadIdx.x;
+  if (i < n)
+    flags [list [i]] |= TREE_NODE_LEAF;
+}
+
+int card_refine (Tree * t)
+{
+  std::vector<int> list [TREE_MAX_DEPTH + 1];
+  for (int id : _refined.lists.refine)
+    refine_cell (t, id, list);
+  std::vector<int> & cells = _refined.cells;
+  cells.clear ();
+  for (int l = 0; l <= TREE_MAX_DEPTH; l++) {
+    _refined.start [l] = cells.size ();
+    cells.insert (cells.end (), list [l].begin (), list [l].end ());
+  }
+  int n = _refined.start [TREE_MAX_DEPTH + 1] = cells.size ();
+  for (const std::vector<int> & c : _refined.lists.coarsen)
+    cells.insert (cells.end (), c.begin (), c.end ());
+  int total = _refined.start [TREE_MAX_DEPTH + 2] = cells.size ();
+  if (total > 0) {
+    at_least (&_refined.list, &_refined.maxlist, total);
+    upload (_refined.list, cells.data (), total);
+  }
+  _refined.nold = _card.links.n, _refined.nchanges = 0;
+  if (n > 0) {
+    keep_old_flags (&_card.links);
+    _refined.nchanges = tree_changes (t, NULL, NULL);
+    gpu_update_links (&_card.links, t);
+    still_leaves<<<BLOCKS (n), THREADS>>> (_card.links.flags, _refined.list, n);
+    CUDA (cudaGetLastError ());
+  }
+  return n;
+}
+
+TreeRange card_adapted (TreeLoop loop, int l, int on_card)
+{
+  TreeRange r = {{0}};
+  if (loop == TREE_TO_COARSEN)
+    l = TREE_MAX_DEPTH + 1;                 /* after the last level */
+  r.list [0] = (on_card ? _refined.list : _refined.cells.data ()) +
+    _refined.start [l];
+  r.n [0] = _refined.start [l + 1] - _refined.start [l];
+  return r;
+}
+
+/* One thread for each family which has changed, and each field */
+__global__ void new_cells (Real * data, size_t size, int nfields,
+                           const uint8_t * was, int nold,
+                           const TreeChange * list, int n)
+{
+  size_t i = blockIdx.x*(size_t) blockDim.x + threadIdx.x;
+  if (i >= n*(size_t) nfields)
+    return;
+  int first = list [i % n].family << dimension;
+  if (first >= nold || !was [first])
+    for (int c = 0; c < TREE_NCHILDREN; c++)
+      data [i/n*size + first + c] = 0;
+}
+
+void card_new_cells (void)
+{
+  int n = _refined.nchanges;
+  if (n > 0)
+    new_cells<<<BLOCKS (n*(size_t) _card.n), THREADS>>>
+      (_card.data, _card.size, _card.n, _adapt.was, _refined.nold,
+       _links.changes, n);
+  CUDA (cudaGetLastError ());
+}
+
+int card_coarsen (Tree * t)
+{
+  int n = _refined.lists.do_coarsen (t);
+  if (tree_changes (t, NULL, NULL)) {
+    gpu_update_links (&_card.links, t);
+    gpu_update_lists (&_card.links);
+  }
+  tree_commit (t);
+  return n;
 }
 
 /**

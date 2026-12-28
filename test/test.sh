@@ -1,6 +1,6 @@
 #!/bin/bash
-# Builds and runs all the tests: several at once on the CPU, then those which use
-# the graphics card: they are compiled together, but run one at a time.
+# Builds and runs all the tests, on the CPU, then on the graphics card. Several are
+# compiled at once, but their programs run one at a time, also with bench.sh.
 # Everything is built in a temporary folder, with a copy of ../ and of this
 # folder: nothing is written here or in src/.
 #
@@ -30,40 +30,42 @@ done
 
 # Each test runs in its own copy of this folder
 
-# never two programs on the card, but the tests are compiled at the same time
-card() { flock $B/card "$@"; }
+# never two programs at once, on the card or on the CPU: the same lock as in
+# bench.sh. Only the compilers run at the same time
+LOCK=${XDG_RUNTIME_DIR:-/tmp}/gpu-tree.lock
+alone() { flock $LOCK "$@"; }
 
 # the lookup table against dense arrays: dimension
 lookup() {
   gcc -std=c99 -Wall -Wextra $SAN -Ddimension=$1 \
-    test-nano-vdb.c nano-vdb.c -o t && ./t
+    test-nano-vdb.c nano-vdb.c -o t && alone ./t
 }
 
 # the pool of families, and leaks: dimension
 families() {
   gcc -std=c99 -Wall -Wextra $SAN -Ddimension=$1 \
-    test-family-pool.c family-pool.c -o t && ASAN_OPTIONS=detect_leaks=1 ./t
+    test-family-pool.c family-pool.c -o t && ASAN_OPTIONS=detect_leaks=1 alone ./t
 }
 
 # the cell ids against Basilisk's tree: dimension grid level periodic
 tree() {
   gcc -std=c99 $SAN -Ddimension=$1 -c nano-vdb.c -o nano-vdb.o &&
   $BASILISK/qcc -Wall $SAN -disable-dimensions -grid=$2 \
-    test-tree-ids.c nano-vdb.o -o t -lm && ./t $3 $4
+    test-tree-ids.c nano-vdb.o -o t -lm && alone ./t $3 $4
 }
 
 # our tree against Basilisk's: dimension grid level rounds periodic...
-# compiled once, then all the periodic cases at the same time. The pool starts
+# compiled once, then all the periodic cases one after the other. The pool starts
 # very small, so that the arrays move often
 owntree() {
   local O="gcc -std=c99 -Wall -Wextra $SAN -DFAMILY_POOL_MIN=4 -Ddimension=$1 -c"
   $O nano-vdb.c && $O family-pool.c && $O tree.c && $O our-tree.c &&
   $BASILISK/qcc -Wall $SAN -disable-dimensions -grid=$2 test-tree.c \
     nano-vdb.o family-pool.o tree.o our-tree.o -o t -lm || return 1
-  local level=$3 rounds=$4 p pids=() bad=0; shift 4
-  for p in "$@"; do ./t $level $p $rounds > case$p 2>&1 & pids+=($!); done
-  for p in "${pids[@]}"; do wait $p || bad=1; done
-  for p in "$@"; do echo "periodic $p:"; cat case$p; done
+  local level=$3 rounds=$4 p bad=0; shift 4
+  for p in "$@"; do
+    echo "periodic $p:"; alone ./t $level $p $rounds 2>&1 || bad=1
+  done
   return $bad
 }
 
@@ -75,13 +77,13 @@ owntreegpu() {
   $BASILISK/qcc -O2 -Wall -DTEST_GPU=1 -disable-dimensions -grid=$2 \
     test-tree.c nano-vdb.o family-pool.o tree.o our-tree.o gpu.o -o t \
     -L$(dirname $(which nvcc))/../lib64 \
-    -lcudart_static -lstdc++ -ldl -lrt -lpthread -lm && card ./t $3 $4 $5
+    -lcudart_static -lstdc++ -ldl -lrt -lpthread -lm && alone ./t $3 $4 $5
 }
 
 # the lookup table in a kernel against the CPU
 kernel() {
   gcc -std=c99 -O2 -Ddimension=3 -c nano-vdb.c -o nano-vdb.o &&
-  nvcc -arch=sm_86 -O2 -Ddimension=3 test-nano-vdb.cu nano-vdb.o -o t && card ./t
+  nvcc -arch=sm_86 -O2 -Ddimension=3 test-nano-vdb.cu nano-vdb.o -o t && alone ./t
 }
 
 # a Basilisk mesh, looked up in a kernel: level
@@ -90,14 +92,14 @@ treegpu() {
   nvcc -arch=sm_86 -O2 -Ddimension=3 -DNVDB_NO_MAIN -c test-nano-vdb.cu -o gpu.o &&
   $BASILISK/qcc -O2 -Wall -disable-dimensions -grid=octree \
     test-tree-gpu.c nano-vdb.o gpu.o -o t -L$(dirname $(which nvcc))/../lib64 \
-    -lcudart_static -lstdc++ -ldl -lrt -lpthread -lm && card ./t $1
+    -lcudart_static -lstdc++ -ldl -lrt -lpthread -lm && alone ./t $1
 }
 
 # links and copies of fields: dimension grid level periodic
 links() {
   gcc -std=c99 $SAN -Ddimension=$1 -c nano-vdb.c -o nano-vdb.o &&
   $BASILISK/qcc -Wall $SAN -disable-dimensions -grid=$2 \
-    test-tree-links.c nano-vdb.o -o t -lm && ./t $3 $4
+    test-tree-links.c nano-vdb.o -o t -lm && alone ./t $3 $4
 }
 
 # the same, and a Laplacian and boundary() on the GPU: precision dimension grid level periodic
@@ -109,7 +111,7 @@ laplacian() {
   nvcc -arch=sm_86 -O2 $P -Ddimension=$2 -c test-neighbor.cu -o neighbor.o &&
   $BASILISK/qcc -O2 -Wall $P -DTEST_GPU=1 -disable-dimensions -grid=$3 \
     test-tree-links.c nano-vdb.o gpu.o neighbor.o -o t -L$(dirname $(which nvcc))/../lib64 \
-    -lcudart_static -lstdc++ -ldl -lrt -lpthread -lm && card ./t $4 $5 $6
+    -lcudart_static -lstdc++ -ldl -lrt -lpthread -lm && alone ./t $4 $5 $6
 }
 
 # the heat equation on the GPU: precision dimension grid level case steps flux
@@ -120,7 +122,7 @@ heat() {
   nvcc -arch=sm_86 -O2 $P -Ddimension=$2 -c test-heat.cu -o heat.o &&
   $BASILISK/qcc -O2 -Wall $P -disable-dimensions -grid=$3 \
     test-heat.c nano-vdb.o gpu.o heat.o -o t -L$(dirname $(which nvcc))/../lib64 \
-    -lcudart_static -lstdc++ -ldl -lrt -lpthread -lm && card ./t $4 $5 $6 $7
+    -lcudart_static -lstdc++ -ldl -lrt -lpthread -lm && alone ./t $4 $5 $6 $7
 }
 
 # the Poisson solver on the GPU: precision dimension grid level case
@@ -130,7 +132,7 @@ poisson() {
   nvcc -arch=sm_86 -O2 $P -Ddimension=$2 -c tree-gpu.cu -o gpu.o &&
   $BASILISK/qcc -O2 -Wall $P -disable-dimensions -grid=$3 \
     test-poisson.c nano-vdb.o gpu.o -o t -L$(dirname $(which nvcc))/../lib64 \
-    -lcudart_static -lstdc++ -ldl -lrt -lpthread -lm && card ./t $4 $5
+    -lcudart_static -lstdc++ -ldl -lrt -lpthread -lm && alone ./t $4 $5
 }
 
 # adapt_wavelet() on the GPU against Basilisk's: dimension grid level periodic
@@ -142,29 +144,30 @@ adapt() {
   $BASILISK/qcc -O2 -Wall -disable-dimensions -grid=$2 test-adapt.c \
     nano-vdb.o family-pool.o tree.o our-tree.o gpu.o -o t \
     -L$(dirname $(which nvcc))/../lib64 -lgomp \
-    -lcudart_static -lstdc++ -ldl -lrt -lpthread -lm && card ./t $3 $4 $5
+    -lcudart_static -lstdc++ -ldl -lrt -lpthread -lm && alone ./t $3 $4 $5
 }
 
 # A Basilisk program with our tree as its grid, against Basilisk's own tree:
 # program grid dimension tolerance flags. The grid is ours, e.g. cuda/octree. On
 # the card the solvers use red/black relaxation: GAUSS_SEIDEL does it on the CPU
 grid() {
-  local f=$1 g=$2 d=$3 tol=$4 rb= san= card=; shift 4
+  local f=$1 g=$2 d=$3 tol=$4 rb= san=; shift 4
   case $g in
     cpu/*) san=$SAN ;;
-    *)     card=card rb=-DGAUSS_SEIDEL=1 ;;
+    *)     rb=-DGAUSS_SEIDEL=1 ;;
   esac
   cp grid/$f.c . &&
   $BASILISK/qcc -O2 -disable-dimensions $rb "$@" -grid=$(basename $g) $f.c -o ref -lm &&
   TREE_LIB=$B/lib ./cuda/compile.sh $san -DPRINTNKERNELS=1 "$@" -grid=$g $f.c -o own &&
-  ./ref > ref.txt || return 1
-  $card ./own > own.txt 2> own.err || { head -50 own.err; return 1; }
+  alone ./ref > ref.txt || return 1
+  alone ./own > own.txt 2> own.err || { head -50 own.err; return 1; }
   cat own.err
-  if grep -q "error\|done on CPU" own.err; then return 1; fi  # all on the card
+  # all on the card, but for the test of what a kernel cannot do
+  [[ "$*" == *CPU_REFINE* ]] || ! grep -q "error\|done on CPU" own.err || return 1
   python3 grid/compare.py $d ref.txt own.txt $tol
 }
 
-# How many tests at once: half of the cores, and 1 GB of free memory for each.
+# How many tests are compiled at once: half of the cores, and 1 GB of free memory for each.
 # When memory runs out, the graphics driver can hang until the next restart.
 cores=$(($(nproc)/2))
 free=$(awk '/^MemAvailable/ {print int ($2/1000000)}' /proc/meminfo)
@@ -206,6 +209,8 @@ run "own tree 3D"             owntree 3 octree 5 25 0 1 3
 run "grid 2D"                 grid adapt cpu/quadtree 2 1e-8 -DJACOBI=1
 run "grid 2D, walls"          grid adapt cpu/quadtree 2 1e-8 -DJACOBI=1 -DWALLS=1
 run "grid 2D, walls, x"       grid adapt cpu/quadtree 2 1e-8 -DJACOBI=1 -DWALLS=1 -DPERIODIC_X=1
+run "refine 2D"               grid refine cpu/quadtree 2 1e-8
+run "refine 3D, walls"        grid refine cpu/octree 3 1e-8 -DWALLS=1
 run "grid 3D"                 grid adapt cpu/octree 3 1e-8 -DJACOBI=1
 run "grid 3D, walls"          grid adapt cpu/octree 3 1e-8 -DJACOBI=1 -DWALLS=1
 run "grid 3D, walls, x"       grid adapt cpu/octree 3 1e-8 -DJACOBI=1 -DWALLS=1 -DPERIODIC_X=1
@@ -252,6 +257,12 @@ if [ $gpu = 1 ]; then
   run "grid 3D, GPU"             grid adapt cuda/double/octree 3 1e-8 -DJACOBI=1
   run "grid 3D, GPU, walls"      grid adapt cuda/double/octree 3 1e-8 -DJACOBI=1 -DWALLS=1
   run "grid 3D, GPU, walls, x"   grid adapt cuda/double/octree 3 1e-8 -DJACOBI=1 -DWALLS=1 -DPERIODIC_X=1
+  run "refine 2D, GPU"           grid refine cuda/double/quadtree 2 1e-8
+  run "refine 2D, GPU, walls"    grid refine cuda/double/quadtree 2 1e-8 -DWALLS=1
+  run "refine 2D, GPU, coarsen"  grid refine cuda/double/quadtree 2 1e-8 -DCOARSEN=1
+  run "refine 2D, GPU and CPU"   grid refine cuda/double/quadtree 2 1e-8 -DCPU_REFINE=1
+  run "refine 3D, GPU"           grid refine cuda/double/octree 3 1e-8
+  run "refine 3D, GPU, walls"    grid refine cuda/double/octree 3 1e-8 -DWALLS=1
   run "flow 2D"                  grid flow cuda/double/quadtree 2 1e-10
   run "flow 2D, walls"           grid flow cuda/double/quadtree 2 1e-10 -DWALLS=1
   run "flow 3D"                  grid flow cuda/double/octree 3 1e-10

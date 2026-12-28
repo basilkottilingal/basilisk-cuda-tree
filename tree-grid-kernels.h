@@ -36,6 +36,29 @@ static void text_add (Text * t, const char * format, ...)
 static void text_free (Text * t) { sysfree (t->s); *t = (Text){0}; }
 
 /**
+## Functions
+
+qcc registers all the functions when the program starts, with the variables they
+use. For an array, `data` points to its dimensions, which only exist during this
+call: they are copied here. */
+
+static void register_function_arrays (void (* ptr) (void), const char * name,
+				      const char * kernel, const void * externals)
+{
+  register_function (ptr, name, kernel, externals);
+  for (External * g = _get_function ((long) ptr)->externals; g && g->name; g++)
+    if (g->data && g->type != sym_function_definition &&
+	g->type != sym_function_declaration) {
+      int n = 0, * d = g->data;
+      while (d[n] > 0)
+	n++;
+      g->data = sysmalloc ((n + 1)*sizeof (int));
+      memcpy (g->data, d, (n + 1)*sizeof (int));
+    }
+}
+@define register_function(ptr,name,kernel,externals) register_function_arrays (ptr,name,kernel,externals)
+
+/**
 ## The beginning of each kernel */
 
 #define GPU_XSTR(a) GPU_STR(a)
@@ -842,6 +865,8 @@ static LoopResult loop_on_card (ForeachData * loop, const LoopRegion * region,
     if (point.level >= 0)
       range.id = _AT(point,0,0,0), range.n[0] = 1;
   }
+  else if (region->loop == TREE_REFINED || region->loop == TREE_TO_COARSEN)
+    range = card_adapted (region->loop, region->level, true);
   else
     range = tree_range (card_links(), region->loop, region->level);
   if (region->loop == TREE_FACES)

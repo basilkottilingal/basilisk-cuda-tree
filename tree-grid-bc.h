@@ -4,9 +4,14 @@
 Included after [tree-grid.h](), and on the card after the loops of
 tree-grid-loops.h, so that qcc can also make kernels from the loops below.
 
-Refinement, coarsening and adapt_wavelet() are those of Basilisk: */
+Refinement, coarsening and adapt_wavelet() are those of Basilisk. On the card
+its adapt_wavelet() gets another name: ours is in tree-grid-adapt.h. */
 
+#if _GPU
+# define adapt_wavelet adapt_wavelet_cpu
+#endif
 #include "grid/tree-common.h"
+#undef adapt_wavelet
 
 /**
 ## Boundary conditions

@@ -28,6 +28,27 @@
   /* Periodic axes: the copies of the root get its values */
   void   card_copies      (const int * s, int n);
 
+  /* adapt_wavelet(), see tree-grid-adapt.h. In this order:
+
+     card_decisions: s is the scalar with the decision for each cell. Makes the
+       lists of cells to refine and to coarsen. Returns their number.
+     card_refine: refines, on the CPU, and gives the new cells to the card. The
+       fields must then follow: card_fields(), card_new_cells().
+     card_adapted: the cells refined, of level l, for TREE_REFINED. Until
+       card_coarsen() they are still leaves on the card. For TREE_TO_COARSEN,
+       the cells which will be coarsened, or not if the balance forbids it. The
+       list is on the card, or on the CPU.
+     card_coarsen: coarsens, and gives the final mesh to the card, with its
+       lists. Calls tree_commit().
+
+     The last two return the number of cells changed. */
+  enum { CARD_KEEP, CARD_REFINE, CARD_TOO_FINE, CARD_JUST_FINE };
+  int    card_decisions   (Tree * t, int s, int maxlevel);
+  int    card_refine      (Tree * t);
+  TreeRange card_adapted  (TreeLoop loop, int l, int on_card);
+  void   card_new_cells   (void);     /* the fields are zero in the new ones */
+  int    card_coarsen     (Tree * t);
+
   /* The kernels. NULL if there is an error, which is written in stderr.
      They are kept in $TMPDIR/tree-kernels-<user>, for the next time */
   void * card_compile     (const char * source, const char * name);

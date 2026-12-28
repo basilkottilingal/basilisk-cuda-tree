@@ -60,6 +60,16 @@ cpu() {
 ( gpu float  > $B/float.log  2>&1 || touch $B/failed ) &
 ( gpu double > $B/double.log 2>&1 || touch $B/failed ) &
 ( adapt      > $B/adapt.log  2>&1 || touch $B/failed ) &
+# ring.c, with the whole Navier-Stokes solver, unchanged, on our tree and on
+# Basilisk's
+ring() {
+  mkdir $B/ring && cp grid/ring.c $B/ring && cd $B/ring &&
+  export TREE_LIB=$B/lib && c=$OLDPWD/../compile.sh &&
+  $c -grid=cuda/octree ring.c -o float &&
+  $c -grid=cuda/double/octree ring.c -o double &&
+  $QCC ring.c -o serial -lm && $QCC -fopenmp ring.c -o openmp -lm
+}
+( ring       > $B/ring.log   2>&1 || touch $B/failed ) &
 ( cpu        > $B/cpu.log    2>&1 || touch $B/failed ) &
 wait
 [ -e $B/failed ] && { cat $B/*.log; echo "bench.sh: it does not compile"; exit 1; }
@@ -93,6 +103,21 @@ results() {
     printf '\nadapt_wavelet, moving front, level %d, double, CPU x%d (ms)\n' \
       $l $THREADS
     OMP_NUM_THREADS=$THREADS $B/adapt/bench $l || return 1
+  done
+  # the first run of each compiles the kernels: do not count it
+  printf '\nring.c, Navier-Stokes, adapted at each step (ms per step)\n'
+  printf '%-24s %10s %10s %10s %10s\n' "" "GPU float" "GPU double" "CPU x$THREADS" "CPU x1"
+  local r level end p out
+  for r in "7 0.5" "8 0.2"; do
+    read level end <<< "$r"
+    out=()
+    for p in float double openmp serial; do
+      [ $p = float -o $p = double ] && $B/ring/$p $level 0.01 > /dev/null 2>&1
+      out+=($(OMP_NUM_THREADS=$THREADS $B/ring/$p $r 2>&1 |
+        sed -n 's/.*ms_step=\([^ ]*\) .*meancells=\([^ ]*\) .*/\1 \2/p')) || return 1
+    done
+    printf 'level %d, %7d leaves   %10.1f %10.1f %10.1f %10.1f\n' $level \
+      ${out[1]} ${out[0]} ${out[2]} ${out[4]} ${out[6]}
   done
   printf '\narithmetic only: float %d, double %d Gflop/s\n\n' ${f[-1]} ${d[-1]}
 }

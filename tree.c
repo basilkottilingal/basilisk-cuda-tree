@@ -154,21 +154,10 @@ static void free_family (Tree * t, int parent)
 /**
 ## Refine and coarsen */
 
-int tree_refine (Tree * t, int id)
+/* The mesh only: no balance, no values */
+int tree_split (Tree * t, int id)
 {
   TreeLinks * h = &t->links;
-  if (id < 0 || !(h->flags [id] & TREE_NODE_LEAF) ||
-      tree_level (h, id) == TREE_MAX_DEPTH)
-    return -1;
-
-  /* 2:1 balance: a halo cell next to a refined one would be too coarse. Its
-     parent is a leaf, and refining it makes the halo cell a leaf. */
-  for (int dir = 0; dir < TREE_NGROUPS; dir++) {
-    int n = tree_neighbor_dir (h, id, dir);
-    if (n >= 0 && (h->flags [n] & TREE_NODE_IS_HALO))
-      tree_refine (t, tree_parent (h, n));
-  }
-
   /* its own children first, to have them close to those of the last cell */
   if (t->nrefined [id] == 0)
     new_family (t, id);
@@ -186,10 +175,48 @@ int tree_refine (Tree * t, int id)
   h->flags [id] &= ~TREE_NODE_LEAF;
   touch (t, first);
   touch (t, id);
+  t->dirty = 1;
+  return first;
+}
+
+void tree_merge (Tree * t, int id)
+{
+  TreeLinks * h = &t->links;
+  int first = h->child [id];
+  h->flags [id] |= TREE_NODE_LEAF;
+  for (int c = 0; c < TREE_NCHILDREN; c++)
+    h->flags [first + c] = TREE_NODE_IS_HALO;
+  touch (t, first);
+  touch (t, id);
+  for (int dir = 0; dir < TREE_NGROUPS; dir++) {
+    int n = not_a_copy (t, tree_neighbor_dir (h, id, dir));
+    if (n >= 0 && --t->nrefined [n] == 0)
+      free_family (t, n);
+  }
+  if (id < t->nroot)
+    update_copies (t);
+  t->dirty = 1;
+}
+
+int tree_refine (Tree * t, int id)
+{
+  TreeLinks * h = &t->links;
+  if (id < 0 || !(h->flags [id] & TREE_NODE_LEAF) ||
+      tree_level (h, id) == TREE_MAX_DEPTH)
+    return -1;
+
+  /* 2:1 balance: a halo cell next to a refined one would be too coarse. Its
+     parent is a leaf, and refining it makes the halo cell a leaf. */
+  for (int dir = 0; dir < TREE_NGROUPS; dir++) {
+    int n = tree_neighbor_dir (h, id, dir);
+    if (n >= 0 && (h->flags [n] & TREE_NODE_IS_HALO))
+      tree_refine (t, tree_parent (h, n));
+  }
+
+  int first = tree_split (t, id);
   for (int s = 0; s < t->maxscalar; s++)
     if (t->data [s] && t->refine [s])
       t->refine [s] (t, id, s);
-  t->dirty = 1;
   return first;
 }
 
@@ -207,19 +234,7 @@ int tree_coarsen (Tree * t, int id)
     if (t->data [s] && t->coarsen [s])
       t->coarsen [s] (t, id, s);
 
-  h->flags [id] |= TREE_NODE_LEAF;
-  for (int c = 0; c < TREE_NCHILDREN; c++)
-    h->flags [first + c] = TREE_NODE_IS_HALO;
-  touch (t, first);
-  touch (t, id);
-  for (int dir = 0; dir < TREE_NGROUPS; dir++) {
-    int n = not_a_copy (t, tree_neighbor_dir (h, id, dir));
-    if (n >= 0 && --t->nrefined [n] == 0)
-      free_family (t, n);
-  }
-  if (id < t->nroot)
-    update_copies (t);
-  t->dirty = 1;
+  tree_merge (t, id);
   return 1;
 }
 

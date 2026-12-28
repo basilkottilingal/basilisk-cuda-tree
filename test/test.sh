@@ -145,6 +145,25 @@ adapt() {
     -lcudart_static -lstdc++ -ldl -lrt -lpthread -lm && card ./t $3 $4 $5
 }
 
+# A Basilisk program with our tree as its grid, against Basilisk's own tree:
+# program grid dimension tolerance flags. The grid is ours, e.g. cuda/octree. On
+# the card the solvers use red/black relaxation: GAUSS_SEIDEL does it on the CPU
+grid() {
+  local f=$1 g=$2 d=$3 tol=$4 rb= san= card=; shift 4
+  case $g in
+    cpu/*) san=$SAN ;;
+    *)     card=card rb=-DGAUSS_SEIDEL=1 ;;
+  esac
+  cp grid/$f.c . &&
+  $BASILISK/qcc -O2 -disable-dimensions $rb "$@" -grid=$(basename $g) $f.c -o ref -lm &&
+  TREE_LIB=$B/lib ./cuda/compile.sh $san -DPRINTNKERNELS=1 "$@" -grid=$g $f.c -o own &&
+  ./ref > ref.txt || return 1
+  $card ./own > own.txt 2> own.err || { head -50 own.err; return 1; }
+  cat own.err
+  if grep -q "error\|done on CPU" own.err; then return 1; fi  # all on the card
+  python3 grid/compare.py $d ref.txt own.txt $tol
+}
+
 # How many tests at once: half of the cores, and 1 GB of free memory for each.
 # When memory runs out, the graphics driver can hang until the next restart.
 cores=$(($(nproc)/2))
@@ -158,7 +177,8 @@ run() { # name function arguments
   local dir=$B/${#names[@]}
   names+=("$1"); shift
   while [ $(jobs -rp | wc -l) -ge $jobs ]; do wait -n; done
-  mkdir $dir && cp ../*.h ../*.c ../*.cu ../*.cuh *.c *.h *.cu $dir
+  mkdir -p $dir/cuda && cp ../*.h ../*.c ../*.cu ../*.cuh *.c *.h *.cu $dir
+  cp -r grid $dir && cp -rp ../*.h ../*.c ../*.cu ../*.cuh ../compile.sh ../grid $dir/cuda
   ( cd $dir; "$@" > log 2>&1; echo $? > status ) &
 }
 
@@ -183,6 +203,12 @@ run "links 3D, periodic all"  links 3 octree 6 3
 run "own tree 1D"             owntree 1 bitree 9 200 0 1
 run "own tree 2D"             owntree 2 quadtree 7 90 0 1 3
 run "own tree 3D"             owntree 3 octree 5 25 0 1 3
+run "grid 2D"                 grid adapt cpu/quadtree 2 1e-8 -DJACOBI=1
+run "grid 2D, walls"          grid adapt cpu/quadtree 2 1e-8 -DJACOBI=1 -DWALLS=1
+run "grid 2D, walls, x"       grid adapt cpu/quadtree 2 1e-8 -DJACOBI=1 -DWALLS=1 -DPERIODIC_X=1
+run "grid 3D"                 grid adapt cpu/octree 3 1e-8 -DJACOBI=1
+run "grid 3D, walls"          grid adapt cpu/octree 3 1e-8 -DJACOBI=1 -DWALLS=1
+run "grid 3D, walls, x"       grid adapt cpu/octree 3 1e-8 -DJACOBI=1 -DWALLS=1 -DPERIODIC_X=1
 fi
 if [ $gpu = 1 ]; then
   wait
@@ -220,6 +246,18 @@ if [ $gpu = 1 ]; then
   run "poisson 3D, lambda"       poisson double 3 octree 6 3
   run "poisson 3D, uniform"      poisson double 3 octree 6 4
   run "poisson 3D, float"        poisson float  3 octree 6 0
+  run "grid 2D, GPU"             grid adapt cuda/double/quadtree 2 1e-8 -DJACOBI=1
+  run "grid 2D, GPU, walls"      grid adapt cuda/double/quadtree 2 1e-8 -DJACOBI=1 -DWALLS=1
+  run "grid 2D, GPU, walls, x"   grid adapt cuda/double/quadtree 2 1e-8 -DJACOBI=1 -DWALLS=1 -DPERIODIC_X=1
+  run "grid 3D, GPU"             grid adapt cuda/double/octree 3 1e-8 -DJACOBI=1
+  run "grid 3D, GPU, walls"      grid adapt cuda/double/octree 3 1e-8 -DJACOBI=1 -DWALLS=1
+  run "grid 3D, GPU, walls, x"   grid adapt cuda/double/octree 3 1e-8 -DJACOBI=1 -DWALLS=1 -DPERIODIC_X=1
+  run "flow 2D"                  grid flow cuda/double/quadtree 2 1e-10
+  run "flow 2D, walls"           grid flow cuda/double/quadtree 2 1e-10 -DWALLS=1
+  run "flow 3D"                  grid flow cuda/double/octree 3 1e-10
+  run "flow 3D, walls"           grid flow cuda/double/octree 3 1e-10 -DWALLS=1
+  run "flow 3D, jacobi"          grid flow cuda/double/octree 3 1e-10 -DJACOBI=1
+  run "flow 3D, float"           grid flow cuda/octree 3 1e-2 -DTOLERANCE_FLOAT=1
 fi
 wait
 

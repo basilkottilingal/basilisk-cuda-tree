@@ -168,6 +168,12 @@
      too fine in it or around it. */
   int    tree_coarsen (Tree * t, int id);
 
+  /* The same, but only the mesh: nothing is checked, not even the balance, and
+     the values are not set. For those who do this themselves: tree-grid.h.
+     The families given or taken are the children of the 3^d cells around id. */
+  int    tree_split   (Tree * t, int id);
+  void   tree_merge   (Tree * t, int id);
+
   /* Rebuilds the lists, if the mesh has changed. The links, and thus
      tree_neighbor(), are always up to date. */
   void   tree_update  (Tree * t);

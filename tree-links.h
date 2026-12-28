@@ -8,8 +8,6 @@
 
   #include <stdint.h>
   #include "tree-cuda-common.h"
-  #include "nano-vdb.h"           /* NVDB_FN: CPU and GPU function */
-
 
   /**
   ## Hyperedges
@@ -103,7 +101,7 @@
   } TreeLinks;
 
   /* A cell with children in use, not only halo ones */
-  NVDB_FN int tree_is_refined (uint8_t flags)
+  TREE_FN int tree_is_refined (uint8_t flags)
   {
     return !(flags & (TREE_NODE_LEAF | TREE_NODE_IS_HALO |
                       TREE_NODE_IS_BOUNDARY));
@@ -116,26 +114,26 @@
   index of a family is always even, 2*i - GHOSTS, so the last bit of the index
   of a cell is known without reading it: tree_half(). */
 
-  NVDB_FN int tree_level (const TreeLinks * t, int id)
+  TREE_FN int tree_level (const TreeLinks * t, int id)
   {
     return t->level[id >> dimension];
   }
 
   /* -1 on level 0 */
-  NVDB_FN int tree_parent (const TreeLinks * t, int id)
+  TREE_FN int tree_parent (const TreeLinks * t, int id)
   {
     return t->parent[id >> dimension];
   }
 
   /* Which half of its parent the cell is in, along axis d: 0 on the left, 1 on
      the right. In Basilisk child.x is -1 or 1 */
-  NVDB_FN int tree_half (int id, int d)
+  TREE_FN int tree_half (int id, int d)
   {
     return (id >> (dimension - 1 - d)) & 1;
   }
 
   /* i, j or k, ghost cells included: x = (i - GHOSTS + 0.5)*Delta + X0 */
-  NVDB_FN int tree_x (const TreeLinks * t, int id, int d)
+  TREE_FN int tree_x (const TreeLinks * t, int id, int d)
   {
     return t->x[d][id >> dimension] + tree_half (id, d);
   }
@@ -154,7 +152,7 @@
   step ends in the same group of siblings, or in one which touches it.
   group[][g] are the first ids of the 3^d groups around group g. */
 
-  NVDB_FN int tree_neighbor (const TreeLinks * t, int id, TREE_DARGS)
+  TREE_FN int tree_neighbor (const TreeLinks * t, int id, TREE_DARGS)
   {
     const int o[] = { TREE_DIDX };
     int c = id & (TREE_NCHILDREN - 1), dir = 0, sibling = 0;
@@ -170,7 +168,7 @@
   /* The next cell along axis d: on its left (side 0) or on its right (side 1).
      The same as tree_neighbor(), but faster when nothing else is needed: half of
      these cells are siblings, and then nothing is read. */
-  NVDB_FN int tree_beside (const TreeLinks * t, int id, int d, int side)
+  TREE_FN int tree_beside (const TreeLinks * t, int id, int d, int side)
   {
     int e = dimension - 1 - d, bit = 1 << e, step = e == 0 ? 1 : e == 1 ? 3 : 9;
     if (((id >> e) & 1) != side)                    /* 0: it is on the left */
@@ -182,7 +180,7 @@
 
   /* The cell at offset o from cell id, only along the axes which are in `axes`:
        bit d for axis d */
-  NVDB_FN int tree_offset (const TreeLinks * h, int id, const int * o, int axes)
+  TREE_FN int tree_offset (const TreeLinks * h, int id, const int * o, int axes)
   {
   #define TREE_O(d) (axes & (1 << (d)) ? o [d] : 0)
   #if dimension == 1
@@ -199,7 +197,7 @@
      the sides crossed, or -1 if it is too far. As in box_boundary_level() of
      Basilisk, but without mask(). On level 0 it is always the root, also for
      its copies: they cross no side. */
-  NVDB_FN int tree_mirror (const TreeLinks * h, int id, uint8_t * side)
+  TREE_FN int tree_mirror (const TreeLinks * h, int id, uint8_t * side)
   {
     int o [dimension], axes = 0, distance = 0, n = 1 << tree_level (h, id);
     *side = 0;

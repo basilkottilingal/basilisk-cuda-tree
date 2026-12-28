@@ -65,6 +65,15 @@
 
   #define TREE_NCHILDREN   (1 << dimension)
 
+  /* A small function for the CPU, and also for the card with nvcc and NVRTC */
+  #ifdef __CUDACC__
+  #  define TREE_FN __host__ __device__ static inline
+  #else
+  #  define TREE_FN static inline
+  #endif
+
+  #define TREE_THREADS     256       /* threads in a block, in all the kernels */
+
   /* Loops of the CPU which can use several threads, with gcc -fopenmp */
   #ifdef _OPENMP
   #  define OMP_LOOP _Pragma ("omp parallel for schedule(dynamic,1)")

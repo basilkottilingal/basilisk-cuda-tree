@@ -6,15 +6,12 @@
 #include <cstdlib>
 #include <vector>
 #include <unordered_map>
+#include "gpu-common.cuh"
 #include "nano-vdb.h"
 
 #if dimension != 3
 #  error "this test is only written for dimension = 3"
 #endif
-
-#define CUDA(call) do { cudaError_t e = (call); if (e != cudaSuccess) {    \
-  fprintf (stderr, "%s:%d: %s\n", __FILE__, __LINE__, cudaGetErrorString (e)); \
-  exit (1); } } while (0)
 
 /* q: l, i, j, k of each query */
 __global__ void lookup_kernel (NanoVDB m, const int4 * q, int * out, int n)

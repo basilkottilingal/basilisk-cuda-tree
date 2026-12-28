@@ -20,11 +20,8 @@ To be included after tree-gpu.cu: see adapt.cuh. */
 #define _LINKS_CUH_
 
 #include <vector>
+#include "gpu-common.cuh"
 #include "tree.h"
-
-/* The arguments of a kernel were limited to 4096 bytes before CUDA 12.1 */
-#define KERNEL_ARGUMENTS(size)                                              \
-  static_assert ((size) <= 4096, "too many arguments for old versions of CUDA")
 
 /**
 ## Counting, then writing
@@ -142,14 +139,6 @@ static struct {
   int * counts; int maxcounts;
   TreeChange * changes; int maxchanges;
 } _links;
-
-template <typename T> static void at_least (T ** p, int * max, int n)
-{
-  if (n > *max) {
-    *max = n + n/4;
-    renew (p, *max);
-  }
-}
 
 static void links_free (void)
 {
@@ -409,16 +398,6 @@ __global__ void link_families (TreeLinks t, const TreeChange * list, int n)
     if (g >= 0)
       t.group [TREE_NGROUPS - 1 - dir][g >> dimension] = first;
   }
-}
-
-/* a larger array with the same n first values */
-template <typename T> static void extend (T ** p, int n, int max)
-{
-  T * q;
-  CUDA (cudaMalloc (&q, max*sizeof (T)));
-  CUDA (cudaMemcpy (q, *p, n*sizeof (T), cudaMemcpyDeviceToDevice));
-  CUDA (cudaFree (*p));
-  *p = q;
 }
 
 /* room for the ids below max */

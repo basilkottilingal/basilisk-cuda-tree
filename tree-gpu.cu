@@ -5,25 +5,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <vector>
+#include "gpu-common.cuh"
 #include "tree-links.h"
-
-#define THREADS 256
-#define BLOCKS(n) (((n) + THREADS - 1)/THREADS)
-
-#define CUDA(call) do { cudaError_t e = (call); if (e != cudaSuccess) {    \
-  fprintf (stderr, "%s:%d: %s\n", __FILE__, __LINE__, cudaGetErrorString (e)); \
-  exit (1); } } while (0)
-
-template <typename T> static void renew (T ** p, int max)
-{
-  CUDA (cudaFree (*p));
-  CUDA (cudaMalloc (p, max*sizeof (T)));
-}
-
-template <typename T> static void upload (T * d, const T * h, int n)
-{
-  CUDA (cudaMemcpy (d, h, n*sizeof (T), cudaMemcpyHostToDevice));
-}
 
 static void upload_edges (HyperEdges * d, const HyperEdges * h)
 {

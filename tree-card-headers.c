@@ -9,4 +9,3 @@ TEXT (tree_kernel_text, "tree-kernel.h");
 TEXT (tree_range_text,  "tree-range.h");
 TEXT (tree_links_text,  "tree-links.h");
 TEXT (tree_common_text, "tree-cuda-common.h");
-TEXT (nano_vdb_text,    "nano-vdb.h");

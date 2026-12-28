@@ -9,8 +9,6 @@
 
   #include "tree-range.h"
 
-  #define TREE_THREADS 256           /* threads in a block */
-
   typedef struct {
     Real * data;                     /* value of scalar s: data[s*size + id] */
     long long size;

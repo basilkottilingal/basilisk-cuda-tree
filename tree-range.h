@@ -32,13 +32,13 @@
     int id;
   } TreeRange;
 
-  NVDB_FN int tree_range_size (const TreeRange * r)
+  TREE_FN int tree_range_size (const TreeRange * r)
   {
     return r->n [0] + r->n [1] + r->n [2];
   }
 
   /* The id of cell i of the range, and its piece: the axis for TREE_FACES */
-  NVDB_FN int tree_range_id (const TreeLinks * t, const TreeRange * r, int i,
+  TREE_FN int tree_range_id (const TreeLinks * t, const TreeRange * r, int i,
                              int * piece)
   {
     int p = 0;

@@ -163,20 +163,18 @@ void card_copies (const int * s, int n)
 /* The headers which the kernels include: tree-card-headers.c */
 extern "C" {
   extern const char tree_kernel_text [], tree_range_text [], tree_links_text [],
-    tree_common_text [], nano_vdb_text [];
+    tree_common_text [];
 }
 
 static const char * header_names [] = {
   "tree-kernel.h", "tree-range.h", "tree-links.h", "tree-cuda-common.h",
-  "nano-vdb.h", "stdint.h", "stddef.h"
+  "stdint.h"
 };
 
 static const char * header_texts [] = {
   tree_kernel_text, tree_range_text, tree_links_text, tree_common_text,
-  nano_vdb_text,
   "typedef unsigned char uint8_t; typedef unsigned short uint16_t;\n"
-  "typedef unsigned int uint32_t; typedef unsigned long long uint64_t;\n",
-  "\n"
+  "typedef unsigned int uint32_t; typedef unsigned long long uint64_t;\n"
 };
 
 #define NHEADERS ((int) (sizeof (header_names)/sizeof (header_names [0])))

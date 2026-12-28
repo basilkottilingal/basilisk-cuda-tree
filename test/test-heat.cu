@@ -5,10 +5,8 @@ Used by test-heat.c */
 
 #include <cstdio>
 #include <cstdlib>
+#include "gpu-common.cuh"
 #include "tree-links.h"
-
-#define THREADS 256
-#define BLOCKS(n) (((n) + THREADS - 1)/THREADS)
 
 /* T += dt*lap, on the leaves */
 __global__ void advance (TreeLinks t, Real * T, const Real * lap, Real dt)

@@ -8,15 +8,10 @@ Used by test-tree-links.c */
 #include <cmath>
 #include <chrono>
 #include <vector>
+#include "gpu-common.cuh"
 #include "tree-links.h"
 
-#define THREADS 256
-#define BLOCKS(n) (((n) + THREADS - 1)/THREADS)
-#define CUDA(call) do { cudaError_t e = (call); if (e != cudaSuccess) {    \
-  fprintf (stderr, "%s:%d: %s\n", __FILE__, __LINE__, cudaGetErrorString (e)); \
-  exit (1); } } while (0)
-
-NVDB_FN int move (const TreeLinks * t, int id, const int * o)
+TREE_FN int move (const TreeLinks * t, int id, const int * o)
 {
 #if dimension == 1
   return tree_neighbor (t, id, o [0]);

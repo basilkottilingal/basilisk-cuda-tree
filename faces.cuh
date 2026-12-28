@@ -10,11 +10,12 @@ there are 2^(d-1) fine faces in place of the coarse one: gpu_flux_matching()
 gives their average to the coarse face. Both sides then see the same flux, and
 what leaves one cell enters the other.
 
-To be included by tree-gpu.cu, which defines CUDA(), BLOCKS() and THREADS. */
+To be included by tree-gpu.cu. */
 
 #ifndef _FACES_CUH_
 #define _FACES_CUH_
 
+#include "gpu-common.cuh"
 #include "tree-links.h"
 
 /**

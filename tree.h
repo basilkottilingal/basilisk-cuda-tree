@@ -136,7 +136,7 @@
 
   /* the neighbour in direction dir: 0 <= dir < TREE_NGROUPS, the last axis is
      the fastest one, and TREE_NGROUPS/2 is the cell itself */
-  NVDB_FN int tree_neighbor_dir (const TreeLinks * h, int id, int dir)
+  TREE_FN int tree_neighbor_dir (const TreeLinks * h, int id, int dir)
   {
     #if dimension == 1
     return tree_neighbor (h, id, dir - 1);

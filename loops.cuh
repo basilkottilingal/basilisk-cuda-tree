@@ -21,12 +21,13 @@ modified qcc would write it from the text of the loop.
     }
   };
 
-To be included by tree-gpu.cu, which defines CUDA(), BLOCKS() and THREADS. */
+To be included by tree-gpu.cu. */
 
 #ifndef _LOOPS_CUH_
 #define _LOOPS_CUH_
 
 #include <cmath>
+#include "gpu-common.cuh"
 #include "tree-links.h"
 
 /**

@@ -19,12 +19,6 @@
   #include <stddef.h>
   #include "tree-cuda-common.h"
 
-  #ifdef __CUDACC__
-  #  define NVDB_FN __host__ __device__ static inline
-  #else
-  #  define NVDB_FN static inline
-  #endif
-
   #define NVDB_NONE          (-1)
   #define NVDB_LEAF_BITS     3
   #define NVDB_MIDDLE_BITS   4
@@ -75,18 +69,18 @@
   } NanoVDB;
 
   /* cells per side of level l, ghosts included */
-  NVDB_FN int nvdb_width (int l)
+  TREE_FN int nvdb_width (int l)
   {
     return (1 << l) + 2*GHOSTS;
   }
 
   /* entries per side of the top table of level l */
-  NVDB_FN int nvdb_side (int l)
+  TREE_FN int nvdb_side (int l)
   {
     return (nvdb_width (l) + (1 << NVDB_TOP_SHIFT) - 1) >> NVDB_TOP_SHIFT;
   }
 
-  NVDB_FN int nvdb_top_size (int l)
+  TREE_FN int nvdb_top_size (int l)
   {
     int n = 1;
     for (int d = 0; d < dimension; d++)
@@ -94,7 +88,7 @@
     return n;
   }
 
-  NVDB_FN int nvdb_inside (int l, const int * x)
+  TREE_FN int nvdb_inside (int l, const int * x)
   {
     if (l < 0 || l > TREE_MAX_DEPTH)
       return 0;
@@ -105,7 +99,7 @@
   }
 
   /* slots of indices x, x [0] most significant */
-  NVDB_FN int nvdb_slot (const int * x, int shift, int bits)
+  TREE_FN int nvdb_slot (const int * x, int shift, int bits)
   {
     int n = 0;
     for (int d = 0; d < dimension; d++)
@@ -113,7 +107,7 @@
     return n;
   }
 
-  NVDB_FN int nvdb_top_slot (int l, const int * x)
+  TREE_FN int nvdb_top_slot (int l, const int * x)
   {
     int n = 0;
     for (int d = 0; d < dimension; d++)
@@ -121,18 +115,18 @@
     return n;
   }
 
-  NVDB_FN int nvdb_middle_slot (const int * x)
+  TREE_FN int nvdb_middle_slot (const int * x)
   {
     return nvdb_slot (x, NVDB_LEAF_BITS, NVDB_MIDDLE_BITS);
   }
 
-  NVDB_FN int nvdb_leaf_slot (const int * x)
+  TREE_FN int nvdb_leaf_slot (const int * x)
   {
     return nvdb_slot (x, 0, NVDB_LEAF_BITS);
   }
 
   /* the id of a cell, or NVDB_NONE. Works on the CPU and in kernels. */
-  NVDB_FN int nvdb_get (const NanoVDB * m, int l, NVDB_ARGS)
+  TREE_FN int nvdb_get (const NanoVDB * m, int l, NVDB_ARGS)
   {
     int x [dimension] = { NVDB_IDX };
     if (!nvdb_inside (l, x) || !m->top [l])

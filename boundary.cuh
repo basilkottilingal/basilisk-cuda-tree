@@ -2,8 +2,7 @@
 # Restriction, prolongation and boundary conditions on the GPU
 
 Computes all the cells which are not leaves from the leaves, with the
-[hyperedges](tree-links.h). To be included by tree-gpu.cu, which defines
-CUDA(), BLOCKS() and THREADS.
+[hyperedges](tree-links.h). To be included by tree-gpu.cu.
 
 Each kernel does one level: one thread per hyperedge. A kernel never reads a
 cell which it also writes, so the order of the threads does not matter:
@@ -15,6 +14,7 @@ cell which it also writes, so the order of the threads does not matter:
 #ifndef _BOUNDARY_CUH_
 #define _BOUNDARY_CUH_
 
+#include "gpu-common.cuh"
 #include "tree-links.h"
 
 /**

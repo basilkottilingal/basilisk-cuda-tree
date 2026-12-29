@@ -2,7 +2,7 @@
 # Cell ids for Basilisk's tree
 
 Gives every allocated cell of the tree an id and fills the [lookup
-table](nano-vdb.h) with them. Halo and boundary cells are included, so
+table](../nano-vdb.h) with them. Halo and boundary cells are included, so
 that stencils always find their neighbours.
 
 Ids go level by level, in the order of the parents:
@@ -13,7 +13,7 @@ Ids go level by level, in the order of the parents:
 * cells which are close in space tend to have close ids.
 
 Level 0 has more ids than Basilisk has cells, as explained in
-[tree-links.h](tree-links.h): some are not used, and with periodic boundaries
+[tree-links.h](../tree-links.h): some are not used, and with periodic boundaries
 some are copies of the root. See `tree_id_is_used()` and `tree_id_is_copy()`.
 
 To be included after the grid, in a program compiled with qcc. */

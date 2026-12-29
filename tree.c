@@ -481,7 +481,7 @@ static void update_edges (Tree * t, const int * start)
 }
 
 /* The faces of the leaves, and the coarse faces which are replaced by finer
-   ones: see tree_faces_update() in tree-fields.h */
+   ones: see tree_faces_update() in test/tree-fields.h */
 static void update_faces (Tree * t, const int * start)
 {
   TreeLinks * h = &t->links;

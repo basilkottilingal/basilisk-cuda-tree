@@ -190,3 +190,26 @@ astats adapt_wavelet (scalar * slist,       // list of scalars
     free (list);
   return st;
 }
+
+/**
+# Renumbering
+
+New cells take the ids of deleted ones, anywhere: after many adaptations
+neighbours are far apart in memory. This gives the best order again: by level,
+then along a z-order curve. All the fields are moved, on the card. Any program can
+call it between two loops: see [renumbering-event.h](renumbering-event.h).
+
+Returns false if there was nothing to do. */
+
+trace
+bool gpu_renumber (void)
+{
+  if (!_card_ready || on_cpu || depth() == 0)
+    return false;
+  fields_on_card (baseblock);
+  if (!card_renumber (_tree, datasize/sizeof(real)))
+    return false;
+  for (scalar s in baseblock)     /* the values on the CPU are in the old order */
+    s.gpu.stored = -1;
+  return true;
+}

@@ -328,6 +328,9 @@ if [ $gpu = 1 ]; then
   run "flow 3D"                  grid flow cuda/double/octree 3 1e-10
   run "flow 3D, walls"           grid flow cuda/double/octree 3 1e-10 -DWALLS=1
   run "flow 3D, jacobi"          grid flow cuda/double/octree 3 1e-10 -DJACOBI=1
+  run "flow 2D, walls, renumber" grid flow cuda/double/quadtree 2 1e-10 -DWALLS=1 -DRENUMBER=1
+  run "flow 3D, renumber"        grid flow cuda/double/octree 3 1e-10 -DRENUMBER=1
+  run "drop 2D, walls, renumber" grid drop cuda/double/quadtree 2 1e-8 -DORDER_FREE=1 -DWALLS=1 -DRENUMBER=1
   run "flow 3D, float"           grid flow cuda/octree 3 1e-2 -DTOLERANCE_FLOAT=1
   # poisson_mixed() against poisson() of Basilisk
   run "mixed 2D"                 grid poisson cuda/double/quadtree 2 1e-9 -DCASE=0

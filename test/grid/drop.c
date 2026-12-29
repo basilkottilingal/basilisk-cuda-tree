@@ -20,6 +20,10 @@ static void propagation_order_free (vector h);
 #endif
 #include "two-phase.h"
 #include "tension.h"
+#if RENUMBER
+# define RENUMBERING_STEPS 1
+# include "renumbering-event.h"
+#endif
 
 #if ORDER_FREE
 static void propagation_order_free (vector h)

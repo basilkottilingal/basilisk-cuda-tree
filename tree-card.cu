@@ -12,6 +12,7 @@ of qcc are text: they are compiled here with NVRTC, which is a part of CUDA. */
 #include <nvrtc.h>
 #include "tree-gpu.cu"
 #include "adapt.cuh"
+#include "renumber.cuh"
 #include "tree-card.h"
 
 #define FRONT TREE_NCHILDREN            /* see FIELDS_FRONT in tree-grid.h */
@@ -19,6 +20,7 @@ of qcc are text: they are compiled here with NVRTC, which is a part of CUDA. */
 static struct {
   TreeLinks links;
   bool mesh;                            /* is there a mesh on the card? */
+  bool ordered;                         /* not changed since card_renumber() */
   int cell [TREE_NLEVEL0];              /* copies of level 0 */
   Real * data;                          /* fields */
   int n;
@@ -44,6 +46,7 @@ static struct {
 
 void card_mesh (Tree * t)
 {
+  _card.ordered = false;
   if (!_card.mesh) {
     tree_update (t);
     gpu_links_upload (&_card.links, &t->links);
@@ -218,12 +221,30 @@ void card_new_cells (void)
 int card_coarsen (Tree * t)
 {
   int n = _refined.lists.do_coarsen (t);
+  if (n > 0 || _refined.nchanges > 0)
+    _card.ordered = false;
   if (tree_changes (t, NULL, NULL)) {
     gpu_update_links (&_card.links, t);
     gpu_update_lists (&_card.links);
   }
   tree_commit (t);
   return n;
+}
+
+bool card_renumber (Tree * t, int n)
+{
+  if (_card.ordered)
+    return false;
+  /* the fields are parts of one array, which is large enough */
+  std::vector<TreeField> fields (n);
+  TreeFields list;
+  for (int s = 0; s < n; s++) {
+    fields [s].s = _card.data + s*_card.size;
+    fields [s].max = _card.links.max;
+    list.push_back (&fields [s]);
+  }
+  gpu_renumber (t, &_card.links, list);
+  return _card.ordered = true;
 }
 
 /**

@@ -1,10 +1,30 @@
 /* A vortex in a box, or a periodic one, with the whole Navier-Stokes solver and
    an adapted mesh. Prints all the leaves: the same file must come out of all the
-   grids */
+   grids. RENUMBER: with renumbering-event.h, which must not change the values */
 #include "poisson-mixed.h"             /* only used with -DPOISSON_MIXED=1 */
 #include "navier-stokes/centered.h"
 #include "tracer.h"
 #include "diffusion.h"
+#if RENUMBER
+# define RENUMBERING_STEPS 2
+/* a value which is known from the place of the cell */
+scalar place[];
+# define PLACE (x + 2.*y + 4.*z)
+
+/* once in two, all the fields are read on the CPU just before: their copies there
+   are then in the old order */
+event before_renumbering (i++)
+{
+  foreach()
+    place[] = PLACE;
+  if (i % 4 == 0)
+    foreach_cell()
+      if (is_leaf (cell) && place[] != PLACE)
+	fprintf (stderr, "error: step %d: wrong place\n", i);
+}
+
+# include "renumbering-event.h"
+#endif
 
 #ifndef MAXLEVEL
 # define MAXLEVEL (dimension == 2 ? 6 : 5)
@@ -53,6 +73,46 @@ static void fields()
     T[] = e;
   }
 }
+
+#if RENUMBER && TREE_CARD
+/* are the ids in the best order? */
+static bool ordered (void)
+{
+  int * list = qmalloc (family_used (_tree->pool), int);
+  int n = tree_order (_tree, list), f = 0;
+  while (f < n && list[f] == f)
+    f++;
+  free (list);
+  return f == n;
+}
+
+static int nmixed = 0;                 /* how often the event had something to do */
+
+event check_order (i++)
+{
+  if (i % RENUMBERING_STEPS == 0) {
+    if (!ordered())
+      fprintf (stderr, "error: step %d: not in order\n", i);
+    if (gpu_renumber())
+      fprintf (stderr, "error: step %d: renumbered twice\n", i);
+    int nwrong = 0;
+    foreach_cell()                                             /* on the CPU */
+      if (is_leaf (cell))
+	nwrong += (place[] != PLACE);
+    if (nwrong)
+      fprintf (stderr, "error: step %d: %d values moved\n", i, nwrong);
+    update_cache();
+    if (tree_errors (_tree))
+      fprintf (stderr, "error: step %d: wrong tree\n", i);
+  }
+  else
+    nmixed += !ordered();
+}
+
+event end_check (t = end)
+  if (nmixed == 0)
+    fprintf (stderr, "error: the ids were always in order\n");
+#endif
 
 event init (i = 0)
 {

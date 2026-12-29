@@ -219,7 +219,7 @@ run() { # name function arguments
   names+=("$1"); shift
   while [ $(jobs -rp | wc -l) -ge $jobs ]; do wait -n; done
   mkdir -p $dir/cuda && cp ../*.h ../*.c ../*.cu ../*.cuh *.c *.h *.cu $dir
-  cp -r grid $dir && cp -rp ../*.h ../*.c ../*.cu ../*.cuh ../compile.sh ../grid $dir/cuda
+  cp -r grid $dir && cp -rp ../*.h ../*.c ../*.cu ../*.cuh ../compile.sh ../Makefile ../grid $dir/cuda
   ( cd $dir; "$@" > log 2>&1; echo $? > status ) &
 }
 

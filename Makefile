@@ -11,10 +11,11 @@
 #
 #   make -f ... lib GRID=...     only the library of this grid
 #   make -f ... libs             the libraries of all the grids
-#   make -f ... clean            removes the objects of the libraries
+#   make -f ... clean            removes the libraries
 #
-# The libraries are kept in lib/ (or in $TREE_LIB), as with compile.sh. They are made
-# again when a source file has changed. CUDA_ARCH: default sm_86.
+# The libraries are kept in lib/ (or in $TREE_LIB), one for each grid. The name says
+# which, e.g. liboctree-cuda-float.a for cuda/octree. They are made again when a source
+# file has changed. compile.sh also gets them from here. CUDA_ARCH: default sm_86.
 
 GRID      ?= cuda/octree
 HERE      := $(patsubst %/,%,$(dir $(realpath $(lastword $(MAKEFILE_LIST)))))
@@ -34,61 +35,70 @@ endif
 DIM   := $(if $(findstring quadtree,$(GRID)),2,3)
 CARD  := $(filter cuda/%,$(GRID))
 FLOAT := $(if $(CARD),$(if $(findstring double,$(GRID)),,1))
-LIB   := $(TREE_LIB)/$(DIM)-$(if $(FLOAT),float,double)
+NAME  := $(notdir $(GRID))-$(if $(CARD),cuda,cpu)-$(if $(FLOAT),float,double)
+LIB   := $(abspath $(TREE_LIB))/lib$(NAME).a
+OBJ   := $(abspath $(TREE_LIB))/objects/$(NAME)
 
 DEFS  := $(if $(FLOAT),-DSINGLE_PRECISION) -Ddimension=$(DIM)
 
-OBJECTS := $(addprefix $(LIB)/,tree.o family-pool.o nano-vdb.o)
+OBJECTS := $(addprefix $(OBJ)/,tree.o family-pool.o nano-vdb.o)
 ifneq ($(CARD),)
   NVCC := $(realpath $(shell which nvcc))
   ifeq ($(NVCC),)
     $(error nvcc was not found)
   endif
   CUDALIB := $(patsubst %/bin/nvcc,%/lib64,$(NVCC))
-  OBJECTS += $(LIB)/card.o $(LIB)/headers.o
+  OBJECTS += $(OBJ)/card.o $(OBJ)/headers.o
   CUDALIBS := -L$(CUDALIB) -Wl,-rpath,$(CUDALIB) -lnvrtc -lcudart_static -lcuda \
 	-lstdc++ -ldl -lrt -lpthread
 endif
 
-# As in compile.sh, any source file makes the whole library again
-SOURCES := $(wildcard $(addprefix $(HERE)/,*.h *.c *.cu *.cuh))
+# Any source file makes the whole library again, and this file too: it has the flags
+SOURCES := $(wildcard $(addprefix $(HERE)/,*.h *.c *.cu *.cuh)) $(HERE)/Makefile
 
 .SUFFIXES:
 MAKEFLAGS += -r
-.PHONY: help lib libs clean FORCE
+.PHONY: help lib libs link clean FORCE
 help:
-	@sed -n '2,18s/^# \{0,1\}//p' $(HERE)/Makefile
+	@sed -n '2,19s/^# \{0,1\}//p' $(HERE)/Makefile
 
 # The program is always compiled: make does not know the headers of Basilisk which it
 # uses, nor if GRID or FLAGS are those of the last time. qcc only works from the
-# folder of the program
-%: %.c $(OBJECTS) FORCE
+# folder of the program. The library is after LIBS, which may need it
+%: %.c $(LIB) FORCE
 	cd $(dir $<) && $(BASILISK)/qcc -O2 -disable-dimensions $(FLAGS) -I$(HERE) \
-	  -grid=$(GRID) $(notdir $<) $(OBJECTS) -o $(abspath $@) \
-	  $(LIBS) $(CUDALIBS) -lm
+	  -grid=$(GRID) $(notdir $<) -o $(abspath $@) $(LIBS) $(LIB) $(CUDALIBS) -lm
 
-lib: $(OBJECTS)
+lib: $(LIB)
 	@:
+
+# For compile.sh: what a program must be linked with
+link: $(LIB)
+	@echo $(LIB) $(CUDALIBS)
 
 libs:
 	@for g in $(GRIDS); do \
 	  $(MAKE) --no-print-directory -f $(HERE)/Makefile lib GRID=$$g || exit 1; done
 
-# Written under another name first: a program never links half a file
-make-object = @mkdir -p $(LIB) && echo '*' > $(TREE_LIB)/.gitignore; \
+# Files are written under another name first: a program never links half a library.
+# A new archive each time: ar would keep the objects which are not used any more
+$(LIB): $(OBJECTS)
+	rm -f $@.$$$$ && ar rcs $@.$$$$ $^ && mv $@.$$$$ $@
+
+make-object = @mkdir -p $(OBJ) && echo '*' > $(TREE_LIB)/.gitignore; \
 	set -x; $(1) -o $@.$$$$ && mv $@.$$$$ $@ || { rm -f $@.$$$$; exit 1; }
 
-$(LIB)/headers.o: $(HERE)/tree-card-headers.c $(SOURCES)
+$(OBJ)/headers.o: $(HERE)/tree-card-headers.c $(SOURCES)
 	$(call make-object,cd $(HERE) && gcc -c tree-card-headers.c)
 
-$(LIB)/card.o: $(HERE)/tree-card.cu $(SOURCES)
+$(OBJ)/card.o: $(HERE)/tree-card.cu $(SOURCES)
 	$(call make-object,$(NVCC) -arch=$(CUDA_ARCH) -O2 $(DEFS) -c $<)
 
-$(LIB)/%.o: $(HERE)/%.c $(SOURCES)
+$(OBJ)/%.o: $(HERE)/%.c $(SOURCES)
 	$(call make-object,gcc -std=c99 -O2 $(DEFS) -c $<)
 
 clean:
-	rm -f $(foreach d,2-float 2-double 3-float 3-double,$(TREE_LIB)/$(d)/*.o)
+	rm -f $(TREE_LIB)/lib*tree-c*.a $(TREE_LIB)/objects/*/*.o
 
 # The rule of the programs must never try to make a source file
 $(sort $(SOURCES) $(MAKEFILE_LIST)): ;

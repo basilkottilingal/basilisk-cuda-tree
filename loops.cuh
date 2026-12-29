@@ -115,9 +115,10 @@ of the blocks. */
 
 #define REDUCE_BLOCKS 64
 
+/* a != a: NaN must not disappear, or a solver would believe that it converged */
 struct Max {
   template <typename T> __host__ __device__ static T combine (T a, T b)
-  { return a > b ? a : b; }
+  { return a > b || a != a ? a : b; }
   template <typename T> __device__ static T value (T a)
   { return a < 0 ? -a : a; }
 };
@@ -186,8 +187,8 @@ static int tree_depth (const TreeLinks * d)
   return l;
 }
 
-template <typename T>
-static void boundary_level (const TreeLinks * d, T * p, const TreeBC * bc,
+template <typename T, class BC>
+static void boundary_level (const TreeLinks * d, T * p, const BC * bc,
                             double L0, int l)
 {
   for (int i = l - 1; i >= 0; i--)

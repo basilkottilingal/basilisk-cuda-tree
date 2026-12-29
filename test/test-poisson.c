@@ -153,14 +153,19 @@ int main (int argc, char * argv[])
     CHECK (error < 0.05);
 
   /**
-  In mixed precision. The correction is only roughly the same, so the number of
-  iterations can change by one, but the residual must become as small. With a
-  residual below the tolerance on both sides, the solutions differ by at most
-  about L0^2*tolerance. In a periodic box they can also differ by a constant. */
+  In mixed precision, the same solver with and without SINGLE_PRECISION. The
+  residual must become as small as in double: in float alone it cannot. The correction is only roughly the same, so the number of
+  iterations can change by one. With a residual below the tolerance on both
+  sides, the solutions differ by at most about L0^2*tolerance. In a periodic box
+  they can also differ by a constant. */
 
-  Real * dm = gpu_field_new (d.max), * q = (Real *) malloc (t.n*sizeof (Real));
-  TreeMgStats x = gpu_poisson_mixed (&d, dm, db, bc, lambda, tolerance, 4, L0);
-  gpu_field_download (q, dm, t.n);
+  double * dm = gpu_double_new (d.max), * dbm = gpu_double_new (d.max);
+  double * q = (double *) malloc (t.n*sizeof (double));
+  for (int id = 0; id < t.n; id++)
+    q[id] = f[id];
+  gpu_double_upload (dbm, q, t.n);
+  TreeMgStats x = gpu_poisson_mixed (&d, dm, dbm, bc, lambda, 1e-8, 4, L0);
+  gpu_double_download (q, dm, t.n);
   double mean = 0., mixed = 0.;
   if (test == 1) {
     for (int i = 0; i < h.nleaves; i++) {
@@ -175,11 +180,16 @@ int main (int argc, char * argv[])
   }
   printf ("  mixed: %d iterations, residual %.6e -> %.6e, nrelax %d, "
 	  "difference %.1e\n", x.i, x.resb, x.resa, x.nrelax, mixed);
-  CHECK (x.resa <= tolerance && abs (x.i - s.i) <= 1);
+  CHECK (x.resa <= 1e-8);
+  if (sizeof (Real) == 8)
+    CHECK (abs (x.i - s.i) <= 1);
+  else
+    CHECK (x.i > s.i && x.i < 30);
   CHECK (fabs (x.resb - s.resb) <= 1e-6*s.resb);
   CHECK (mixed <= sq(L0)*tolerance);
   free (q);
-  gpu_field_free (dm);
+  gpu_double_free (dm);
+  gpu_double_free (dbm);
 
   free (r);
   gpu_field_free (da);

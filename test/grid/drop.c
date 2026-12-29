@@ -13,6 +13,7 @@
 # define PROPAGATION_h propagation_order_free (h
 #endif
 
+#include "poisson-mixed.h"             /* only used with -DPOISSON_MIXED=1 */
 #include "navier-stokes/centered.h"
 #if ORDER_FREE
 static void propagation_order_free (vector h);
@@ -51,6 +52,9 @@ static void propagation_order_free (vector h)
 #ifndef MAXLEVEL
 # define MAXLEVEL (dimension == 2 ? 6 : 5)
 #endif
+#ifndef TOL
+# define TOL 1e-6
+#endif
 #ifndef STEPS
 # define STEPS 12
 #endif
@@ -88,7 +92,7 @@ int main()
 #if REDUCED
   G.y = -5.;
 #endif
-  TOLERANCE = 1e-6;
+  TOLERANCE = TOL;
   N = 32;
   run();
 }
@@ -129,6 +133,11 @@ event finish (i = STEPS)
   printf ("0 0 0 0 0 0 0 0 %.15g %.15g %.15g %.15g\n", t, s.sum, sT.sum, area);
   fprintf (stderr, "volume %.12g area %.6g curvature %g umax %g\n", s.sum, area,
 	   statsf (kappa).max, normf (u.y).max);
+#if POISSON_MIXED && !WALLS       /* periodic: p is known up to a constant */
+  double mean = statsf (p).sum/statsf (p).volume;
+  foreach()
+    p[] -= mean;
+#endif
   foreach_cell()                    /* always in the same order, unlike foreach() */
     if (is_leaf (cell)) {
       printf ("%d 0 0 1 1 %g %g", level, x, y);

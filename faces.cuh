@@ -10,6 +10,8 @@ there are 2^(d-1) fine faces in place of the coarse one: gpu_flux_matching()
 gives their average to the coarse face. Both sides then see the same flux, and
 what leaves one cell enters the other.
 
+T is the type of the field: Real, or double in poisson-mixed.cuh.
+
 To be included by tree-gpu.cu. */
 
 #ifndef _FACES_CUH_
@@ -22,8 +24,8 @@ To be included by tree-gpu.cu. */
 The gradient along axis d. The two cells of a face are on the same level: next
 to a coarser leaf, one of them is a halo cell. */
 
-__global__ void face_gradient (TreeLinks t, int d, const Real * p, Real * g,
-                               Real L0)
+template <typename T>
+__global__ void face_gradient (TreeLinks t, int d, const T * p, T * g, T L0)
 {
   int i = blockIdx.x*blockDim.x + threadIdx.x;
   if (i < t.nfaces [d]) {
@@ -36,11 +38,12 @@ __global__ void face_gradient (TreeLinks t, int d, const Real * p, Real * g,
 The coarse faces, from the fine ones. The fine faces are never matched
 themselves, so all the levels are done at the same time. */
 
-__global__ void flux_matching (HyperEdges a, Real * f)
+template <typename T>
+__global__ void flux_matching (HyperEdges a, T * f)
 {
   int e = blockIdx.x*blockDim.x + threadIdx.x;
   if (e < a.n) {
-    Real sum = 0;
+    T sum = 0;
     for (int w = 0; w < TREE_NCHILDREN/2; w++)
       sum += f [a.source [w][e]];
     f [a.target [e]] = sum/(TREE_NCHILDREN/2);
@@ -60,6 +63,33 @@ __global__ void divergence (TreeLinks t, FaceField f, Real * out, Real L0)
       sum += f.x [d][tree_beside (&t, id, d, 1)] - f.x [d][id];
     out [id] = sum*((1 << tree_level (&t, id))/L0);
   }
+}
+
+/**
+## All the faces
+
+g and f: one array per direction, as FaceField::x. */
+
+template <typename T>
+static void face_gradient_all (const TreeLinks * d, const T * p, T * const * g,
+                               double L0)
+{
+  for (int i = 0; i < dimension; i++)
+    if (d->nfaces [i] > 0)
+      face_gradient<<<BLOCKS (d->nfaces [i]), THREADS>>>
+        (*d, i, p, g [i], (T) L0);
+  CUDA (cudaGetLastError());
+}
+
+template <typename T>
+static void flux_matching_all (const TreeLinks * d, T * const * f)
+{
+  for (int i = 0; i < dimension; i++) {
+    const HyperEdges & a = d->edges [TREE_FLUX + i];
+    if (a.n > 0)
+      flux_matching<<<BLOCKS (a.n), THREADS>>> (a, f [i]);
+  }
+  CUDA (cudaGetLastError());
 }
 
 /**
@@ -84,21 +114,12 @@ void gpu_face_free (FaceField * f)
 void gpu_face_gradient (const TreeLinks * d, const Real * p, FaceField g,
                         double L0)
 {
-  for (int i = 0; i < dimension; i++)
-    if (d->nfaces [i] > 0)
-      face_gradient<<<BLOCKS (d->nfaces [i]), THREADS>>>
-        (*d, i, p, g.x [i], (Real) L0);
-  CUDA (cudaGetLastError());
+  face_gradient_all (d, p, g.x, L0);
 }
 
 void gpu_flux_matching (const TreeLinks * d, FaceField f)
 {
-  for (int i = 0; i < dimension; i++) {
-    const HyperEdges & a = d->edges [TREE_FLUX + i];
-    if (a.n > 0)
-      flux_matching<<<BLOCKS (a.n), THREADS>>> (a, f.x [i]);
-  }
-  CUDA (cudaGetLastError());
+  flux_matching_all (d, f.x);
 }
 
 void gpu_divergence (const TreeLinks * d, FaceField f, Real * out, double L0)

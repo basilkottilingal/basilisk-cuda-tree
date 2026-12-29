@@ -332,6 +332,17 @@ static void gpu_cpu_sync (scalar * list, SyncMode mode, const char * fname,
       }
 }
 
+/* For the functions of the card which are not loops, as in poisson-mixed.h. Their
+   results are fields with s.gpu.stored = -1 */
+#define TREE_CARD 1
+static void fields_on_card (scalar * list)
+{
+  tree_to_card();
+  for (scalar s in list)
+    if (!is_constant(s) && s.gpu.stored > 0)
+      field_to_card (s), s.gpu.stored = 0;
+}
+
 /* Before the traversals of the tree, which can do anything */
 void tree_on_cpu (void)
 {

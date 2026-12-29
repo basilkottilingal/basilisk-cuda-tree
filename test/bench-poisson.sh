@@ -30,9 +30,10 @@ wait
 for l in "${levels[@]}"; do
   $B/double/bench $l $B/rhs > $B/d && $B/float/bench $l $B/rhs > $B/f ||
     { echo "level $l FAILED"; exit 1; }
-  # f: name single; d: name double mixed
-  join -j 1 <(cat -n $B/f | awk '{print $2, $1, $3}' | sort -k1,1) \
-    <(sort -k1,1 $B/d) | sort -k2,2n | awk -v l=$l '
+  # f: name single mixed; d: name double. The mixed solver is the same in both
+  join -j 1 <(cat -n $B/f | awk '{print $2, $1, $3, $4}' | sort -k1,1) \
+    <(sort -k1,1 $B/d) | sort -k2,2n |
+    awk '{ if (NF == 5) print $1, $2, $3, $5, $4; else print }' | awk -v l=$l '
     function v(x) { return x == -1 ? "-" : x }
     $1 == "leaves" { leaves = $3; if ($3 != $4) bad = 1; next }
     $1 == "cells"  { if ($3 != $4 || bad) { print "not the same mesh"; exit 1 }

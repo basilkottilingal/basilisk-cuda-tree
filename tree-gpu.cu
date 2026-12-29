@@ -152,12 +152,17 @@ int gpu_links_differ (const TreeLinks * d, const TreeLinks * h)
   return bad;
 }
 
+template <typename T> static T * zeros (int max)
+{
+  T * d;
+  CUDA (cudaMalloc (&d, max*sizeof (T)));
+  CUDA (cudaMemset (d, 0, max*sizeof (T)));
+  return d;
+}
+
 Real * gpu_field_new (int max)
 {
-  Real * d;
-  CUDA (cudaMalloc (&d, max*sizeof (Real)));
-  CUDA (cudaMemset (d, 0, max*sizeof (Real)));
-  return d;
+  return zeros<Real> (max);
 }
 
 void gpu_field_upload (Real * d, const Real * h, int n)
@@ -176,6 +181,26 @@ void gpu_field_copy (Real * to, const Real * from, int n)
 }
 
 void gpu_field_free (Real * d)
+{
+  CUDA (cudaFree (d));
+}
+
+double * gpu_double_new (int max)
+{
+  return zeros<double> (max);
+}
+
+void gpu_double_upload (double * d, const double * h, int n)
+{
+  upload (d, h, n);
+}
+
+void gpu_double_download (double * h, const double * d, int n)
+{
+  CUDA (cudaMemcpy (h, d, n*sizeof (double), cudaMemcpyDeviceToHost));
+}
+
+void gpu_double_free (double * d)
 {
   CUDA (cudaFree (d));
 }

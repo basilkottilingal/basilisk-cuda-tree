@@ -1,8 +1,9 @@
 /**
 # Multigrid in single, double and mixed precision: time and memory
 
-See bench-poisson.sh, which compiles this file twice. In double precision it
-runs poisson.cuh and poisson-mixed.cuh; in single precision, poisson.cuh.
+See bench-poisson.sh, which compiles this file twice. In single precision it
+runs poisson.cuh and poisson-mixed.cuh; in double precision, only poisson.cuh:
+poisson-mixed.cuh is the same in both.
 
 The mesh is refined around the centre, as in bench.c. We choose the solution, a
 Gaussian, and the right-hand side is its Laplacian *on this mesh*, computed in
@@ -13,7 +14,7 @@ reads it.
 usage: bench-poisson LEVEL FILE
 
 Each line of the results: name, then a value for each solver (poisson.cuh, and
-poisson-mixed.cuh in double). */
+poisson-mixed.cuh in single precision). */
 
 #include <cuda_runtime.h>
 #include <map>
@@ -50,6 +51,7 @@ static const int NRELAX = 4;
 static TreeLinks d = {};
 static TreeBC bc [2*dimension];
 static Real * a, * b, * zero;
+static double * am, * bm;                 /* for poisson-mixed.cuh */
 static std::vector<double> exact;
 static int depth;
 
@@ -135,14 +137,32 @@ static Profile profile (T * da, T * res, const TreeBC * h, Residual residual,
   return p;
 }
 
-typedef TreeMgStats (* Solver) (const TreeLinks *, Real *, const Real *,
-                                const TreeBC *, double, double, int, double);
-
-static double error (const Tree * t)
+/* solver 0 is poisson.cuh, 1 is poisson-mixed.cuh */
+static TreeMgStats solve (int solver, double tolerance)
 {
-  std::vector<Real> h (d.n);
+  return solver ? gpu_poisson_mixed (&d, am, bm, bc, 0, tolerance, NRELAX, L0) :
+    gpu_poisson (&d, a, b, bc, 0, tolerance, NRELAX, L0);
+}
+
+static void from_zero (int solver)
+{
+  if (solver)
+    CUDA (cudaMemset (am, 0, d.n*sizeof (double)));
+  else
+    gpu_field_copy (a, zero, d.n);
+}
+
+static double error (const Tree * t, int solver)
+{
+  std::vector<double> h (d.n);
   double e = 0;
-  gpu_field_download (h.data (), a, d.n);
+  if (solver)
+    gpu_double_download (h.data (), am, d.n);
+  else {
+    std::vector<Real> r (d.n);
+    gpu_field_download (r.data (), a, d.n);
+    h.assign (r.begin (), r.end ());
+  }
   tree_foreach_leaf (t, id)
     e = std::max (e, fabs (h [id] - exact [id]));
   return e;
@@ -156,7 +176,11 @@ int main (int argc, char * argv [])
   size_t links = used;
   depth = tree_depth (&d);
   a = gpu_field_new (d.max), b = gpu_field_new (d.max);
-  size_t fields = used - links;
+  size_t fields = used - links, fieldsm = 0;
+  if (!is_double) {
+    am = gpu_double_new (d.max), bm = gpu_double_new (d.max);
+    fieldsm = used - links - fields;
+  }
   zero = gpu_field_new (d.max);
   for (int i = 0; i < 2*dimension; i++)
     bc [i] = tree_dirichlet (0);
@@ -184,6 +208,7 @@ int main (int argc, char * argv [])
     if (!fp || fread (rhs.data (), sizeof (double), d.n, fp) != (size_t) d.n)
       return 1;
     fclose (fp);
+    gpu_double_upload (bm, rhs.data (), d.n);
   }
   for (int id = 0; id < d.n; id++)
     h [id] = rhs [id];
@@ -191,26 +216,25 @@ int main (int argc, char * argv [])
   printf ("leaves %d\ncells %d\n", d.nleaves, d.n);
 
   /* memory */
-  Solver solver [2] = { gpu_poisson, gpu_poisson_mixed };
-  int nsolver = is_double ? 2 : 1;
+  int nsolver = is_double ? 1 : 2;
   size_t work [2];
   for (int s = 0; s < nsolver; s++) {
     size_t before = used;
     most = used;
-    gpu_field_copy (a, zero, d.n);
-    solver [s] (&d, a, b, bc, 0, 1e30, NRELAX, L0);       /* only one cycle */
+    from_zero (s);
+    solve (s, 1e30);                                      /* only one cycle */
     work [s] = most - before;
     if (used != before)
       return fprintf (stderr, "bench-poisson: memory leak\n"), 1;
   }
   auto row = [&] (const char * name, double x, double y, const char * format) {
     printf ("%s ", name), printf (format, x);
-    if (is_double)
+    if (!is_double)
       printf (" "), printf (format, y);
     printf ("\n");
   };
   row ("mem:mesh", links/1e6, links/1e6, "%.1f");
-  row ("mem:a,b", fields/1e6, fields/1e6, "%.1f");
+  row ("mem:a,b", fields/1e6, fieldsm/1e6, "%.1f");
   row ("mem:solver", work [0]/1e6, work [1]/1e6, "%.1f");
   row ("mem:solver/cell", work [0]/(double) d.max, work [1]/(double) d.max,
        "%.0f");
@@ -228,18 +252,20 @@ int main (int argc, char * argv [])
       [&] { mg_cycle (&d, a, res, da, bc, relax, &p, NRELAX, 1, depth, L0); });
     gpu_field_free (da), gpu_field_free (res), gpu_face_free (&p.g);
   }
-  if (is_double) {
-    MixedSolver m = mixed_new (&d, bc, 0, L0);
+  if (!is_double) {
+    TreePoisson constant = mixed_constant (bc, 0);
+    MixedSolver m = mixed_new (&d, &constant, L0);
+    Coefficients<float> k = coefficients<float> (&constant);
     q [1] = profile (m.da, m.res, bc,
-      [&] { mixed_residual (&d, a, b, &m); },
+      [&] { mixed_residual (&d, am, bm, &m); },
       [&] (int l) {
         for (int parity = 0; parity < 2; parity++)
           foreach_level_or_leaf<float> (&d, l, L0,
-                                        MixedRelax { m.da, m.res, 0, parity });
+                                        MixedRelax { m.da, m.res, k, parity });
       },
       [&] (int l) { foreach_level<float> (&d, l, L0, MixedBilinear { m.da }); },
-      [&] { foreach_leaf<float> (&d, L0, MixedAdd { a, m.da }); },
-      [&] { mixed_cycle (&d, a, &m, NRELAX, 1, depth); });
+      [&] { foreach_leaf<float> (&d, L0, MixedAdd { am, m.da }); },
+      [&] { mixed_cycle (&d, am, &m, NRELAX, 1, depth); });
     mixed_free (&m);
   }
   for (int i = 0; i < 7; i++)
@@ -249,15 +275,15 @@ int main (int argc, char * argv [])
        q [1].part [0] + q [1].part [6], "%.3f");
 
   /* convergence: one iteration at each call, always with NRELAX */
-  double res [2][15], lowest [2] = {1e30, 1e30}, err [2];
+  double res [2][15] = {}, lowest [2] = {1e30, 1e30}, err [2] = {0, 0};
   for (int s = 0; s < nsolver; s++) {
-    gpu_field_copy (a, zero, d.n);
+    from_zero (s);
     for (int i = 0; i < 15; i++) {
-      TreeMgStats m = solver [s] (&d, a, b, bc, 0, 1e30, NRELAX, L0);
+      TreeMgStats m = solve (s, 1e30);
       res [s][i] = m.resa;
       lowest [s] = std::min (lowest [s], m.resa);
     }
-    err [s] = error (t);
+    err [s] = error (t, s);
   }
   for (int i = 0; i < 15; i++)
     row (("res:" + std::to_string (i + 1)).c_str (), res [0][i], res [1][i],
@@ -270,8 +296,8 @@ int main (int argc, char * argv [])
     for (int s = 0; s < nsolver; s++)
       if (lowest [s] < tolerance) {
         ms [s] = time_of ([&] {
-          gpu_field_copy (a, zero, d.n);
-          n [s] = solver [s] (&d, a, b, bc, 0, tolerance, NRELAX, L0).i;
+          from_zero (s);
+          n [s] = solve (s, tolerance).i;
         });
       }
     char name [40];
@@ -282,6 +308,7 @@ int main (int argc, char * argv [])
   }
 
   gpu_field_free (a), gpu_field_free (b), gpu_field_free (zero);
+  gpu_double_free (am), gpu_double_free (bm);
   gpu_links_free (&d);
   tree_free (t);
   return 0;

@@ -49,6 +49,14 @@
   void   card_new_cells   (void);     /* the fields are zero in the new ones */
   int    card_coarsen     (Tree * t);
 
+  /* gpu_poisson_mixed_general() on the fields: a and b are numbers of scalars.
+     Solves for a, from zero, with homogeneous conditions: factor is the number of
+     the scalar with the factor of each ghost cell. alpha, lambda: the same, or -1
+     for the constants of p. The arrays of p are filled here */
+  TreeMgStats card_poisson_mixed (int a, int b, const int * alpha, int lambda,
+                                  int factor, TreePoisson * p, double tolerance,
+                                  int nrelax, double L0);
+
   /* The kernels. NULL if there is an error, which is written in stderr.
      They are kept in $TMPDIR/tree-kernels-<user>, for the next time */
   void * card_compile     (const char * source, const char * name);

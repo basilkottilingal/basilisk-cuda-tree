@@ -159,7 +159,7 @@ grid() {
     *)     rb=-DGAUSS_SEIDEL=1 ;;
   esac
   cp grid/$f.c . &&
-  $BASILISK/qcc -O2 -disable-dimensions $rb "$@" -grid=$(basename $g) $f.c -o ref -lm &&
+  $BASILISK/qcc -O2 -disable-dimensions $rb "$@" -I./cuda -grid=$(basename $g) $f.c -o ref -lm &&
   TREE_LIB=$B/lib ./cuda/compile.sh $san -DPRINTNKERNELS=1 "$@" -grid=$g $f.c -o own &&
   alone ./ref > ref.txt || return 1
   # TREE_FMAD=0: round as the CPU does. With an interface, the last bit can decide
@@ -269,6 +269,8 @@ if [ $gpu = 1 ]; then
   run "poisson 3D, lambda"       poisson double 3 octree 6 3
   run "poisson 3D, uniform"      poisson double 3 octree 6 4
   run "poisson 3D, float"        poisson float  3 octree 6 0
+  run "poisson 3D, float, walls" poisson float  3 octree 6 2
+  run "poisson 2D, float, lambda" poisson float 2 quadtree 8 3
   run "grid 2D, GPU"             grid adapt cuda/double/quadtree 2 1e-8 -DJACOBI=1
   run "grid 2D, GPU, walls"      grid adapt cuda/double/quadtree 2 1e-8 -DJACOBI=1 -DWALLS=1
   run "grid 2D, GPU, walls, x"   grid adapt cuda/double/quadtree 2 1e-8 -DJACOBI=1 -DWALLS=1 -DPERIODIC_X=1
@@ -297,6 +299,25 @@ if [ $gpu = 1 ]; then
   run "flow 3D, walls"           grid flow cuda/double/octree 3 1e-10 -DWALLS=1
   run "flow 3D, jacobi"          grid flow cuda/double/octree 3 1e-10 -DJACOBI=1
   run "flow 3D, float"           grid flow cuda/octree 3 1e-2 -DTOLERANCE_FLOAT=1
+  # poisson_mixed() against poisson() of Basilisk
+  run "mixed 2D"                 grid poisson cuda/double/quadtree 2 1e-9 -DCASE=0
+  run "mixed 2D, alpha"          grid poisson cuda/double/quadtree 2 1e-9 -DCASE=1
+  run "mixed 2D, alpha, walls"   grid poisson cuda/double/quadtree 2 1e-9 -DCASE=1 -DWALLS=1
+  run "mixed 2D, lambda, walls"  grid poisson cuda/double/quadtree 2 1e-9 -DCASE=2 -DWALLS=1
+  run "mixed 3D, walls"          grid poisson cuda/double/octree 3 1e-9 -DCASE=0 -DWALLS=1
+  run "mixed 3D, alpha"          grid poisson cuda/double/octree 3 1e-9 -DCASE=1
+  run "mixed 3D, alpha, walls"   grid poisson cuda/double/octree 3 1e-9 -DCASE=1 -DWALLS=1
+  run "mixed 3D, lambda"         grid poisson cuda/double/octree 3 1e-9 -DCASE=2
+  run "mixed 3D, constants"      grid poisson cuda/double/octree 3 1e-9 -DCASE=3 -DWALLS=1
+  run "mixed 2D, changed"        grid poisson cuda/double/quadtree 2 1e-7 -DCASE=4
+  run "mixed 2D, float, changed" grid poisson cuda/quadtree 2 1e-4 -DCASE=4
+  run "mixed 2D, float"          grid poisson cuda/quadtree 2 1e-3 -DCASE=1 -DWALLS=1
+  run "mixed 3D, float"          grid poisson cuda/octree 3 1e-4 -DCASE=2 -DWALLS=1
+  # and in the Navier-Stokes solver. The solutions are as close as the tolerance
+  run "mixed flow 2D, walls"     grid flow cuda/double/quadtree 2 1e-6 -DPOISSON_MIXED=1 -DWALLS=1
+  run "mixed flow 3D"            grid flow cuda/double/octree 3 1e-6 -DPOISSON_MIXED=1
+  run "mixed drop 2D, walls"     grid drop cuda/double/quadtree 2 1e-7 -DORDER_FREE=1 -DWALLS=1 -DPOISSON_MIXED=1 -DTOL=1e-12 -DSTEPS=3
+  run "mixed drop 3D"            grid drop cuda/double/octree 3 1e-7 -DORDER_FREE=1 -DPOISSON_MIXED=1 -DTOL=1e-12 -DSTEPS=1
 fi
 wait
 

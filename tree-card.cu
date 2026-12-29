@@ -314,6 +314,41 @@ void card_copies (const int * s, int n)
 }
 
 /**
+## The Poisson solver in mixed precision */
+
+template <typename A, typename B> struct Convert {
+  A * to; const B * from;
+  __device__ void operator() (const Point & p) const
+  { to [p.id] = (A) from [p.id]; }
+};
+
+/* a and b: numbers of the scalars */
+TreeMgStats card_poisson_mixed (int a, int b, const int * alpha, int lambda,
+                                int factor, TreePoisson * p, double tolerance,
+                                int nrelax, double L0)
+{
+  const TreeLinks * d = &_card.links;
+  auto field = [] (int s) { return s < 0 ? NULL : _card.data + s*_card.size; };
+  for (int i = 0; i < dimension; i++)
+    p->alpha [i] = field (alpha [i]);
+  p->lambda = field (lambda), p->factor = field (factor), p->bc = NULL;
+  /* the solver needs e and b in double: the fields are, or they are copied */
+#ifndef SINGLE_PRECISION
+  CUDA (cudaMemset (field (a), 0, d->n*sizeof (Real)));
+  return gpu_poisson_mixed_general (d, field (a), field (b), p, tolerance,
+                                    nrelax, L0);
+#else
+  double * da = zeros<double> (d->max), * db = zeros<double> (d->max);
+  foreach_leaf (d, L0, Convert<double, Real> { db, field (b) });
+  TreeMgStats s = gpu_poisson_mixed_general (d, da, db, p, tolerance, nrelax, L0);
+  foreach_leaf (d, L0, Convert<Real, double> { field (a), da });
+  CUDA (cudaFree (da));
+  CUDA (cudaFree (db));
+  return s;
+#endif
+}
+
+/**
 ## The kernels */
 
 #define DRIVER(call) do { CUresult e = (call); if (e != CUDA_SUCCESS) {      \

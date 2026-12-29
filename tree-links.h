@@ -232,18 +232,19 @@
 
   The ghost value on one side of the box is a*s + b + c*Delta, where s is the
   cell inside. a, b and c are the same all along the side. The sides are
-  ordered as in Basilisk: right, left, top, bottom, front, back. */
+  ordered as in Basilisk: right, left, top, bottom, front, back. Always in
+  double, for poisson-mixed.cuh: each kernel rounds them to its own type. */
 
-  typedef struct { Real a, b, c; } TreeBC;
+  typedef struct { double a, b, c; } TreeBC;
 
-  static inline TreeBC tree_dirichlet (Real value)
+  static inline TreeBC tree_dirichlet (double value)
   {
     TreeBC bc = { -1, 2*value, 0 };
     return bc;
   }
 
   /* gradient towards the outside, as neumann() in Basilisk. 0: symmetry */
-  static inline TreeBC tree_neumann (Real gradient)
+  static inline TreeBC tree_neumann (double gradient)
   {
     TreeBC bc = { 1, 0, gradient };
     return bc;
@@ -270,6 +271,12 @@
   void   gpu_field_copy     (Real * to, const Real * from, int n); /* on the
                                                                   card */
   void   gpu_field_free     (Real * d);
+
+  /* The same, in double also with SINGLE_PRECISION: for gpu_poisson_mixed() */
+  double * gpu_double_new      (int max);
+  void     gpu_double_upload   (double * d, const double * h, int n);
+  void     gpu_double_download (double * h, const double * d, int n);
+  void     gpu_double_free     (double * d);
 
   /* out = Laplacian of p, on the leaves only. L0: size of the domain */
   void   gpu_laplacian      (const TreeLinks * d, const Real * p, Real * out,
@@ -314,10 +321,33 @@
                              const TreeBC * bc, double lambda,
                              double tolerance, int nrelax, double L0);
 
-  /* The same, with the correction in single precision (poisson-mixed.cuh) */
-  TreeMgStats gpu_poisson_mixed (const TreeLinks * d, Real * a, const Real * b,
-                                 const TreeBC * bc, double lambda,
-                                 double tolerance, int nrelax, double L0);
+  /* The same in mixed precision (poisson-mixed.cuh): a, b and the residual in
+     double, the correction in float, with or without SINGLE_PRECISION */
+  TreeMgStats gpu_poisson_mixed (const TreeLinks * d, double * a,
+                                 const double * b, const TreeBC * bc,
+                                 double lambda, double tolerance, int nrelax,
+                                 double L0);
+
+  /* The general case: div (alpha*grad a) + lambda*a = b. Zero is the default for
+     all, but for the numbers of iterations and alphac.
+     alpha: one array per direction, on the faces, or NULL for the constant alphac
+     lambda: on the cells, or NULL for the constant lambdac
+     Both must be given on all the levels.
+     bc: as above. Or NULL, and then factor, for homogeneous conditions: a ghost
+     cell is factor [id] times the cell inside */
+  typedef struct {
+    const Real * alpha [dimension]; double alphac [dimension];
+    const Real * lambda; double lambdac;
+    const TreeBC * bc;
+    const Real * factor;
+    int minlevel, nitermin, nitermax;
+  } TreePoisson;
+
+  TreeMgStats gpu_poisson_mixed_general (const TreeLinks * d, double * a,
+                                         const double * b,
+                                         const TreePoisson * p,
+                                         double tolerance, int nrelax,
+                                         double L0);
 
   void   gpu_wait           (void);
 

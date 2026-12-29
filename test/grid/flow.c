@@ -1,6 +1,7 @@
 /* A vortex in a box, or a periodic one, with the whole Navier-Stokes solver and
    an adapted mesh. Prints all the leaves: the same file must come out of all the
    grids */
+#include "poisson-mixed.h"             /* only used with -DPOISSON_MIXED=1 */
 #include "navier-stokes/centered.h"
 #include "tracer.h"
 #include "diffusion.h"

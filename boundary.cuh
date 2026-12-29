@@ -11,7 +11,7 @@ cell which it also writes, so the order of the threads does not matter:
 * prolongation writes level l and reads l - 1,
 * boundary writes ghost cells and reads cells inside the domain.
 
-T is the type of the field: Real, or float in poisson-mixed.cuh. */
+T is the type of the field: Real, or float and double in poisson-mixed.cuh. */
 
 #ifndef _BOUNDARY_CUH_
 #define _BOUNDARY_CUH_
@@ -79,6 +79,21 @@ __global__ void ghosts (HyperEdges a, int start, int n, T * p,
 }
 
 /**
+Homogeneous conditions of any kind: the ghost value is the value inside times a
+factor, which can be different for each ghost cell. */
+
+template <typename T>
+__global__ void ghosts_factor (HyperEdges a, int start, int n, T * p,
+                               const Real * factor)
+{
+  int i = blockIdx.x*blockDim.x + threadIdx.x;
+  if (i < n) {
+    int e = start + i, ghost = a.target [e];
+    p [ghost] = (T) factor [ghost]*p [a.source [0][e]];
+  }
+}
+
+/**
 ## One level
 
 Levels without hyperedges are skipped: a launch with zero blocks is an
@@ -120,6 +135,29 @@ static void ghosts_level (const TreeLinks * d, T * p, const TreeBC * bc,
   CUDA (cudaGetLastError());
 }
 
+template <typename T>
+static void ghosts_level (const TreeLinks * d, T * p, const Real * factor,
+                          double, int l)
+{
+  const HyperEdges & a = d->edges [TREE_BOUNDARY];
+  int n = a.start [l + 1] - a.start [l];
+  if (n > 0)
+    ghosts_factor<<<BLOCKS (n), THREADS>>> (a, a.start [l], n, p, factor);
+  CUDA (cudaGetLastError());
+}
+
+/* BC: const TreeBC *, or const Real * for factors */
+template <typename T, class BC>
+static void boundary_all (const TreeLinks * d, T * p, const BC * bc, double L0)
+{
+  for (int l = TREE_MAX_DEPTH; l >= 0; l--)
+    restriction_level (d, p, l);
+  for (int l = 0; l <= TREE_MAX_DEPTH; l++) {
+    prolongation_level (d, p, l);
+    ghosts_level (d, p, bc, L0, l);
+  }
+}
+
 /**
 ## Functions called from C */
 
@@ -141,12 +179,7 @@ void gpu_ghosts_level (const TreeLinks * d, Real * p, const TreeBC * bc,
 
 void gpu_boundary (const TreeLinks * d, Real * p, const TreeBC * bc, double L0)
 {
-  for (int l = TREE_MAX_DEPTH; l >= 0; l--)
-    gpu_restriction_level (d, p, l);
-  for (int l = 0; l <= TREE_MAX_DEPTH; l++) {
-    gpu_prolongation_level (d, p, l);
-    gpu_ghosts_level (d, p, bc, L0, l);
-  }
+  boundary_all (d, p, bc, L0);
 }
 
 #endif

@@ -1,16 +1,20 @@
 /**
 # Multigrid in mixed precision
 
-Solves the same equation as [poisson.cuh](poisson.cuh), with the same steps
+Solves the equation of [poisson.cuh](poisson.cuh), with the same steps, and with
+variable coefficients. poisson-mixed.h does it for Basilisk.
 
-  div (grad a) + lambda*a = b
+  div (alpha*grad a) + lambda*a = b
 
 but with two types of numbers:
 
   repeat:
-    res = b - L(a)         computed in Real (double), stored in float
+    res = b - L(a)         computed in double, stored in float
     da  = one cycle        float: restriction, relaxation, prolongation
-    a   = a + da           Real
+    a   = a + da           double
+
+The types are written out, float and double, never Real: the solver is the same
+with and without SINGLE_PRECISION, and a and b are always in double.
 
 This is "iterative refinement". da only has to be roughly right: the next
 residual is exact enough to see its errors, and the next cycle corrects them.
@@ -22,7 +26,7 @@ the same and divides by Delta^2, so its residual cannot go below about
 Storing res in float loses nothing: it keeps 7 digits of a number which
 becomes smaller and smaller, and has no large part which cancels.
 
-The fluxes stay in Real. The residual is the difference of the fluxes of
+The fluxes stay in double. The residual is the difference of the fluxes of
 opposite faces, so these need all their digits.
 
 ## References
@@ -58,6 +62,27 @@ Delta in float, so there is no operation in double. */
 
 typedef PointOf<float> PointFloat;
 
+/* alpha and lambda: a field, or a constant if it is NULL. T is the type of the
+   calculation, not the one of the field */
+template <typename T> struct Coefficients {
+  const Real * falpha [dimension], * flambda;
+  T calpha [dimension], clambda;
+  __device__ T alpha (int d, int id) const
+  { return falpha [d] ? (T) falpha [d][id] : calpha [d]; }
+  __device__ T lambda (int id) const
+  { return flambda ? (T) flambda [id] : clambda; }
+};
+
+template <typename T>
+static Coefficients<T> coefficients (const TreePoisson * p)
+{
+  Coefficients<T> c;
+  for (int d = 0; d < dimension; d++)
+    c.falpha [d] = p->alpha [d], c.calpha [d] = (T) p->alphac [d];
+  c.flambda = p->lambda, c.clambda = (T) p->lambdac;
+  return c;
+}
+
 struct MixedSetZero {
   float * s;
   __device__ void operator() (const PointFloat & p) const { s [p.id] = 0; }
@@ -89,7 +114,7 @@ struct MixedBilinear {
 
 /* red/black, see Relax in poisson.cuh */
 struct MixedRelax {
-  float * a; const float * b; float lambda; int parity;
+  float * a; const float * b; Coefficients<float> k; int parity;
   __device__ void operator() (const PointFloat & p) const
   {
     int colour = parity;
@@ -97,10 +122,12 @@ struct MixedRelax {
       colour += p.half (d);
     if (p.level > 0 && colour % 2 == 0)
       return;
-    float n = - p.Delta*p.Delta*b [p.id], c = - lambda*p.Delta*p.Delta;
+    float n = - p.Delta*p.Delta*b [p.id], c = - k.lambda (p.id)*p.Delta*p.Delta;
     for (int d = 0; d < dimension; d++) {
-      n += a [p.right (d)] + a [p.left (d)];
-      c += 2;
+      int right = p.right (d);
+      float al = k.alpha (d, p.id), ar = k.alpha (d, right);
+      n += ar*a [right] + al*a [p.left (d)];
+      c += ar + al;
     }
     a [p.id] = n/c;
   }
@@ -109,22 +136,36 @@ struct MixedRelax {
 /**
 ## Between the two precisions
 
-The only two loops which use both types. */
+The only loops which use both types. */
 
-/* All in Real, then rounded once */
+/* The flux alpha*grad a along axis d, on the faces of the leaves: face_gradient()
+   of faces.cuh in double, times the field alpha */
+__global__ void mixed_flux (TreeLinks t, int d, const double * a, double * g,
+                            const Real * alpha, double L0)
+{
+  int i = blockIdx.x*blockDim.x + threadIdx.x;
+  if (i < t.nfaces [d]) {
+    int id = t.faces [d][i], left = tree_beside (&t, id, d, 0);
+    g [id] = (double) alpha [id]*
+      ((a [id] - a [left])*((1 << tree_level (&t, id))/L0));
+  }
+}
+
+/* All in double, then rounded once */
 struct MixedResidual {
-  float * res; const Real * a, * b; FaceField g; Real lambda;
-  __device__ void operator() (const Point & p) const
+  float * res; const double * a, * b; double * g [dimension];
+  Coefficients<double> k;
+  __device__ void operator() (const PointOf<double> & p) const
   {
-    Real r = b [p.id] - lambda*a [p.id];
+    double r = b [p.id] - k.lambda (p.id)*a [p.id];
     for (int d = 0; d < dimension; d++)
-      r -= (g.x [d][p.right (d)] - g.x [d][p.id])/p.Delta;
+      r -= (g [d][p.right (d)] - g [d][p.id])/p.Delta;
     res [p.id] = (float) r;
   }
 };
 
 struct MixedAdd {
-  Real * a; const float * da;
+  double * a; const float * da;
   __device__ void operator() (const PointFloat & p) const
   {
     a [p.id] += da [p.id];
@@ -135,28 +176,56 @@ struct MixedAdd {
 ## The solver */
 
 struct MixedSolver {
-  const TreeBC * bc;                 /* of a */
-  TreeBC homogeneous [2*dimension];  /* of da: the same, with zero on the right */
-  double lambda, L0;
-  FaceField g;                       /* Real: gradient of a */
+  TreePoisson p;
+  TreeBC homogeneous [2*dimension];  /* bc of da: zero on the right */
+  double L0;
+  double * g [dimension];            /* flux of a, on the faces */
   float * res, * da;
 };
 
-static double mixed_residual (const TreeLinks * d, Real * a, const Real * b,
-                              const MixedSolver * m)
+static double mixed_residual (const TreeLinks * d, double * a,
+                              const double * b, const MixedSolver * m)
 {
-  gpu_boundary (d, a, m->bc, m->L0);
-  gpu_face_gradient (d, a, m->g, m->L0);
-  gpu_flux_matching (d, m->g);
-  foreach_leaf (d, m->L0,
-                MixedResidual { m->res, a, b, m->g, (Real) m->lambda });
+  if (m->p.bc)
+    boundary_all (d, a, m->p.bc, m->L0);
+  else
+    boundary_all (d, a, m->p.factor, m->L0);
+  Coefficients<double> k = coefficients<double> (&m->p);
+  /* a constant alpha is put in L0: one more product in double, on each face, makes
+     this function 1.7 times slower */
+  for (int i = 0; i < dimension; i++)
+    if (d->nfaces [i] > 0) {
+      if (m->p.alpha [i])
+        mixed_flux<<<BLOCKS (d->nfaces [i]), THREADS>>>
+          (*d, i, a, m->g [i], m->p.alpha [i], m->L0);
+      else
+        face_gradient<<<BLOCKS (d->nfaces [i]), THREADS>>>
+          (*d, i, (const double *) a, m->g [i], m->L0/m->p.alphac [i]);
+    }
+  CUDA (cudaGetLastError());
+  flux_matching_all (d, m->g);
+  MixedResidual body = { m->res, a, b, {}, k };
+  for (int i = 0; i < dimension; i++)
+    body.g [i] = m->g [i];
+  foreach_leaf<double> (d, m->L0, body);
   return reduce_max (d, m->res);
 }
 
-static void mixed_cycle (const TreeLinks * d, Real * a, const MixedSolver * m,
-                         int nrelax, int minlevel, int maxlevel)
+/* boundary_level(), with the conditions of the correction */
+static void mixed_boundary (const TreeLinks * d, const MixedSolver * m, int l)
+{
+  if (m->p.bc)
+    boundary_level (d, m->da, m->homogeneous, m->L0, l);
+  else
+    boundary_level (d, m->da, m->p.factor, m->L0, l);
+}
+
+static void mixed_cycle (const TreeLinks * d, double * a,
+                         const MixedSolver * m, int nrelax, int minlevel,
+                         int maxlevel)
 {
   float * da = m->da, * res = m->res;
+  Coefficients<float> k = coefficients<float> (&m->p);
   restriction_all (d, res);
   if (minlevel > maxlevel)
     minlevel = maxlevel;
@@ -164,57 +233,55 @@ static void mixed_cycle (const TreeLinks * d, Real * a, const MixedSolver * m,
     if (l == minlevel)
       foreach_level_or_leaf<float> (d, l, m->L0, MixedSetZero { da });
     else {
-      boundary_level (d, da, m->homogeneous, m->L0, l - 1);
+      mixed_boundary (d, m, l - 1);
       foreach_level<float> (d, l, m->L0, MixedBilinear { da });
     }
     for (int i = 0; i < nrelax; i++) {
-      boundary_level (d, da, m->homogeneous, m->L0, l);
+      mixed_boundary (d, m, l);
       for (int parity = 0; parity < 2; parity++)
         foreach_level_or_leaf<float> (d, l, m->L0,
-                         MixedRelax { da, res, (float) m->lambda, parity });
+                         MixedRelax { da, res, k, parity });
     }
   }
   foreach_leaf<float> (d, m->L0, MixedAdd { a, da });
 }
 
-static MixedSolver mixed_new (const TreeLinks * d, const TreeBC * bc,
-                              double lambda, double L0)
+static MixedSolver mixed_new (const TreeLinks * d, const TreePoisson * p,
+                              double L0)
 {
   MixedSolver m = {};
-  m.bc = bc, m.lambda = lambda, m.L0 = L0;
-  for (int i = 0; i < 2*dimension; i++)
-    m.homogeneous [i] = TreeBC { bc [i].a, 0, 0 };
-  m.g = gpu_face_new (d->max);
-  for (float ** f : { &m.res, &m.da }) {
-    renew (f, d->max);
-    CUDA (cudaMemset (*f, 0, d->max*sizeof (float)));
-  }
+  m.p = *p, m.L0 = L0;
+  for (int i = 0; p->bc && i < 2*dimension; i++)
+    m.homogeneous [i] = TreeBC { p->bc [i].a, 0, 0 };
+  for (int i = 0; i < dimension; i++)
+    m.g [i] = zeros<double> (d->max);
+  m.res = zeros<float> (d->max), m.da = zeros<float> (d->max);
   return m;
 }
 
 static void mixed_free (MixedSolver * m)
 {
-  gpu_face_free (&m->g);
+  for (int i = 0; i < dimension; i++)
+    CUDA (cudaFree (m->g [i]));
   CUDA (cudaFree (m->res));
   CUDA (cudaFree (m->da));
 }
 
 /* The control is that of mg_solve(): same number of relaxations, same end */
-TreeMgStats gpu_poisson_mixed (const TreeLinks * d, Real * a, const Real * b,
-                               const TreeBC * bc, double lambda,
-                               double tolerance, int nrelax, double L0)
+TreeMgStats gpu_poisson_mixed_general (const TreeLinks * d, double * a,
+                                       const double * b, const TreePoisson * p,
+                                       double tolerance, int nrelax, double L0)
 {
-  const int nitermax = 100, nitermin = 1, minlevel = 1;
-  MixedSolver m = mixed_new (d, bc, lambda, L0);
+  MixedSolver m = mixed_new (d, p, L0);
   TreeMgStats s = {0};
   s.sum = reduce_sum (d, b);
   s.nrelax = nrelax > 0 ? nrelax : 4;
   double resb = s.resb = s.resa = mixed_residual (d, a, b, &m);
 
   for (s.i = 0;
-       s.i < nitermax && (s.i < nitermin || s.resa > tolerance);
+       s.i < p->nitermax && (s.i < p->nitermin || s.resa > tolerance);
        s.i++) {
-    mixed_cycle (d, a, &m, s.nrelax, minlevel, tree_depth (d));
+    mixed_cycle (d, a, &m, s.nrelax, p->minlevel, tree_depth (d));
     s.resa = mixed_residual (d, a, b, &m);
     if (s.resa > tolerance) {
       if (resb/s.resa < 1.2 && s.nrelax < 100)
@@ -224,12 +291,32 @@ TreeMgStats gpu_poisson_mixed (const TreeLinks * d, Real * a, const Real * b,
     }
     resb = s.resa;
   }
-  if (s.resa > tolerance)
+  if (!(s.resa <= tolerance))                                /* also if NaN */
     fprintf (stderr, "poisson-mixed.cuh: warning: convergence not reached after "
              "%d iterations\n  res: %g sum: %g nrelax: %d tolerance: %g\n",
              s.i, s.resa, s.sum, s.nrelax, tolerance);
   mixed_free (&m);
   return s;
+}
+
+/* alpha = 1 and lambda constant */
+static TreePoisson mixed_constant (const TreeBC * bc, double lambda)
+{
+  TreePoisson p = {};
+  for (int i = 0; i < dimension; i++)
+    p.alphac [i] = 1;
+  p.lambdac = lambda, p.bc = bc;
+  p.minlevel = 1, p.nitermin = 1, p.nitermax = 100;
+  return p;
+}
+
+TreeMgStats gpu_poisson_mixed (const TreeLinks * d, double * a,
+                               const double * b, const TreeBC * bc,
+                               double lambda, double tolerance, int nrelax,
+                               double L0)
+{
+  TreePoisson p = mixed_constant (bc, lambda);
+  return gpu_poisson_mixed_general (d, a, b, &p, tolerance, nrelax, L0);
 }
 
 #endif

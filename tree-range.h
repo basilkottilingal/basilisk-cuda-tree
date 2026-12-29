@@ -21,7 +21,8 @@
     TREE_GHOSTS,          /* foreach_boundary_level(): ghost cells           */
     TREE_REFINED,         /* foreach_refined_level(), foreach_to_coarsen():  */
     TREE_TO_COARSEN,      /* only in adapt_wavelet(), see tree-card.h        */
-    TREE_VERTICES,        /* foreach_vertex(), on the CPU only               */
+    TREE_VERTICES,        /* foreach_vertex(): not a list. On the card, see
+                             _tree_vertex() in tree-kernel.h                 */
     TREE_POINT            /* a single cell                                   */
   } TreeLoop;
 

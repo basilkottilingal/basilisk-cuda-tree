@@ -11,6 +11,8 @@ and their attributes, the functions which are called, and the body written by qc
     -DPRINTKERNELERROR=1   only those which cannot be compiled
     -DPRINTNKERNELS=1      a summary at the end */
 
+@include <ctype.h>
+
 /**
 ## A text which grows */
 
@@ -700,7 +702,7 @@ static uint64_t hash_kernel (const External * externals, const char * kernel,
 			     const LoopRegion * region)
 {
   uint64_t h = 14695981039346656037ULL;
-  int kind = region->sample ? 1 : region->side ? 2 : 0;
+  int kind = region->sample ? 1 : region->side ? 2 : region->loop == TREE_VERTICES ? 3 : 0;
   h = hash_add (h, &kind, sizeof (kind));
   h = hash_add (h, &kernel, sizeof (kernel));      /* a text of the program */
   h = hash_add (h, &N, sizeof (N));
@@ -734,6 +736,9 @@ static bool make_kernel (CardKernel * k, const ForeachData * loop,
     return false;
 
   Text t = {0};
+  for (const External * g = e.first; g; g = g->next)
+    if (g->type == sym_enumeration_constant && !strcmp (g->name, "vertex"))
+      text_add (&t, "#define TREE_VERTEX_FLAG 1\n");
   text_add (&t, "%s", kernel_preamble);
   k->nconst = max(nconst, 1);
   text_add (&t, "const int _nconst = %d;\n", k->nconst);
@@ -856,6 +861,10 @@ static bool make_kernel (CardKernel * k, const ForeachData * loop,
   if (region->side)
     text_add (&t, "point.id = _boundary_leaf (_TREE_, point.id, _local_._side);\n"
 	      "if (point.id < 0) continue;\n");
+  if (region->loop == TREE_VERTICES)              /* all the cells: see loop_on_card() */
+    text_add (&t, "point.id = _n_;\n"
+	      "if (!_tree_vertex (_TREE_, point.id, false)) continue;\n"
+	      "const int ig = -1, jg = -1, kg = -1;\n");
   text_add (&t, "point.level = tree_level (_TREE_, point.id);\n"
 	    "point.i = tree_x (_TREE_, point.id, 0);\n"
 	    "point.j = tree_x (_TREE_, point.id, 1);\n"
@@ -1036,6 +1045,8 @@ static LoopResult loop_on_card (ForeachData * loop, const LoopRegion * region,
     const HyperEdges * a = &card_links()->edges[TREE_BOUNDARY];
     range.list[0] = a->target, range.n[0] = a->n;
   }
+  else if (region->loop == TREE_VERTICES)        /* all the cells, not a list */
+    range.n[0] = card_links()->n;
   else if (region->loop == TREE_REFINED || region->loop == TREE_TO_COARSEN)
     range = card_adapted (region->loop, region->level, true);
   else

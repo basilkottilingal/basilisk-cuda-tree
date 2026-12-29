@@ -201,6 +201,9 @@ grid() {
   elif [ $f = discharge ]; then      # one of its loops uses a struct
     grep "done on CPU\|kernels launched" own.err
     ! grep "done on CPU" own.err | grep -qv "discharge.h:32" || return 1
+  elif [ $f = vertex ] && [ $g = cuda/octree ]; then   # 1e-50 is not a float
+    grep "done on CPU\|kernels launched" own.err
+    ! grep "done on CPU" own.err | grep -qv "fractions.h:294" || return 1
   else
     cat own.err
     [[ "$*" == *CPU_REFINE* ]] || [[ "$*" == *ARRAY* ]] || ! grep -q "error\|done on CPU" own.err || return 1
@@ -258,6 +261,7 @@ run "refine 3D, walls"        grid refine cpu/octree 3 1e-8 -DWALLS=1
 RB=-DGAUSS_SEIDEL=1
 run "region 2D, CPU"          grid region cpu/quadtree 2 1e-11
 run "boundary 3D, CPU"        grid boundary cpu/octree 3 1e-11
+run "vertex 3D, CPU"          grid vertex cpu/octree 3 1e-11
 run "heights 2D"              grid heights cpu/quadtree 2 1e-9 -DORDER_FREE=1
 run "heights 2D, walls"       grid heights cpu/quadtree 2 1e-9 -DORDER_FREE=1 -DWALLS=1
 run "heights 3D, walls"       grid heights cpu/octree 3 1e-9 -DORDER_FREE=1 -DWALLS=1
@@ -333,6 +337,12 @@ if [ $gpu = 1 ]; then
   run "boundary 3D"              grid boundary cuda/double/octree 3 1e-11
   run "boundary 3D, periodic x"  grid boundary cuda/double/octree 3 1e-11 -DPERIODIC_X=1
   run "boundary 3D, float"       grid boundary cuda/octree 3 1e-3
+  # foreach_vertex(), foreach_edge() and fraction()
+  run "vertex 2D"                grid vertex cuda/double/quadtree 2 1e-11
+  run "vertex 2D, periodic x"    grid vertex cuda/double/quadtree 2 1e-11 -DPERIODIC_X=1
+  run "vertex 3D"                grid vertex cuda/double/octree 3 1e-11
+  run "vertex 3D, periodic x"    grid vertex cuda/double/octree 3 1e-11 -DPERIODIC_X=1
+  run "vertex 3D, float"         grid vertex cuda/octree 3 1e-3
   run "discharge 2D"             grid discharge cuda/double/quadtree 2 1e-11
   run "heights 2D, GPU"          grid heights cuda/double/quadtree 2 1e-9 -DORDER_FREE=1
   run "heights 2D, GPU, walls"   grid heights cuda/double/quadtree 2 1e-9 -DORDER_FREE=1 -DWALLS=1

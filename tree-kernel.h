@@ -106,6 +106,43 @@
   }
 
   /**
+  ## Vertices
+
+  Vertex id is the lower left corner of cell id: a corner of the 2^dimension cells on
+  its left. It exists if one of them is a leaf. The kernel of foreach_vertex() runs on
+  all the cells, also the halo and ghost cells, and each one only does its own vertex:
+  no other thread can write there.
+
+  On level 0, only the root can be a leaf. Along a periodic axis its two corners are
+  the same vertex, which belongs to the root, and not to its copies (copies: true to
+  find these too). */
+
+  static __forceinline__ bool _tree_vertex (const TreeLinks * t, int id, bool copies)
+  {
+    if (id < 0 || !t->flags [id])
+      return false;
+    if (id < TREE_NLEVEL0) {
+      if (!(t->flags [TREE_ROOT_ID] & TREE_NODE_LEAF))
+        return false;
+      for (int d = 0; d < dimension; d++) {
+        int i = tree_x (t, id, d) - GHOSTS;
+        if (i != 0 && !(t->periodic & (1 << d) ? copies : i == 1))
+          return false;
+      }
+      return true;
+    }
+    for (int c = 0; c < TREE_NCHILDREN; c++) {
+      int o [dimension];
+      for (int d = 0; d < dimension; d++)
+        o [d] = - (c >> (dimension - 1 - d) & 1);
+      int leaf = tree_offset (t, id, o, (1 << dimension) - 1);
+      if (leaf >= 0 && (t->flags [leaf] & TREE_NODE_LEAF))
+        return true;
+    }
+    return false;
+  }
+
+  /**
   ## Cells
 
   A cell is found from another one: the only thing which changes is `id`. When
@@ -197,6 +234,10 @@
           c.pid = 0, c.flags = f & TREE_NODE_LEAF ? 3 : 1;
         }
       }
+  #ifdef TREE_VERTEX_FLAG                        /* only if the loop uses is_vertex() */
+      if (_tree_vertex (t, id, true))
+        c.flags |= 1 << 3;                                 /* vertex */
+  #endif
     }
     return c;
   }

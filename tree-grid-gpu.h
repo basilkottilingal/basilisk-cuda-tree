@@ -19,9 +19,8 @@ differences are:
 * loops on levels do not apply boundary conditions, as for tree.h on the CPU.
 * each block of threads does its part of the reductions.
 
-Always on the CPU: foreach_vertex(), all the traversals of the tree
-(foreach_cell()...), and what the card cannot do (printing, calls to unknown
-functions...): there is then a warning. */
+Always on the CPU: all the traversals of the tree (foreach_cell()...), and what the
+card cannot do (printing, calls to unknown functions...): there is then a warning. */
 
 #include "tree-card.h"
 
@@ -171,7 +170,7 @@ macro2 foreach_vertex_stencil (char flags, Reduce reductions,
 			       const char * _kernel)
 {
   foreach_stencil_generic (flags, reductions, TREE_VERTICES,
-			   2, _externals, _kernel) {
+			   _parallel, _externals, _kernel) {
     _loop.vertex = true;
     {...}
   }

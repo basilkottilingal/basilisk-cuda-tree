@@ -16,28 +16,27 @@
 # The libraries are kept in lib/ (or in $TREE_LIB), as with compile.sh. They are made
 # again when a source file has changed. CUDA_ARCH: default sm_86.
 
-GRID ?= cuda/octree
-HERE := $(patsubst %/,%,$(dir $(realpath $(lastword $(MAKEFILE_LIST)))))
-BASILISK ?= $(realpath $(HERE)/../../src)
+GRID      ?= cuda/octree
+HERE      := $(patsubst %/,%,$(dir $(realpath $(lastword $(MAKEFILE_LIST)))))
+BASILISK  ?= $(realpath $(HERE)/../../src)
 export BASILISK
 CUDA_ARCH ?= sm_86
-TREE_LIB ?= $(HERE)/lib
+TREE_LIB  ?= $(HERE)/lib
 
-GRIDS := cuda/octree cuda/quadtree cuda/double/octree cuda/double/quadtree \
-	cpu/octree cpu/quadtree
+GRIDS := cuda/octree cuda/quadtree               \
+         cuda/double/octree cuda/double/quadtree \
+	 cpu/octree cpu/quadtree
 ifeq ($(filter $(GRID),$(GRIDS)),)
   $(error GRID=$(GRID) is not one of: $(GRIDS))
 endif
 
 # What the name of the grid says
-DIM := $(if $(findstring quadtree,$(GRID)),2,3)
-CARD := $(filter cuda/%,$(GRID))
+DIM   := $(if $(findstring quadtree,$(GRID)),2,3)
+CARD  := $(filter cuda/%,$(GRID))
 FLOAT := $(if $(CARD),$(if $(findstring double,$(GRID)),,1))
-LIB := $(TREE_LIB)/$(DIM)-$(if $(FLOAT),float,double)
+LIB   := $(TREE_LIB)/$(DIM)-$(if $(FLOAT),float,double)
 
-# heights.h and embed.h ask for two layers of ghost cells: the libraries have both,
-# and the program only fills those it needs (BGHOSTS)
-DEFS := $(if $(FLOAT),-DSINGLE_PRECISION) -DBGHOSTS=2 -Ddimension=$(DIM)
+DEFS  := $(if $(FLOAT),-DSINGLE_PRECISION) -Ddimension=$(DIM)
 
 OBJECTS := $(addprefix $(LIB)/,tree.o family-pool.o nano-vdb.o)
 ifneq ($(CARD),)

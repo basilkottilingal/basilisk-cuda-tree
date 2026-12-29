@@ -315,6 +315,11 @@ Tree * tree_new (int level, int periodic)
   return t;
 }
 
+int tree_bghosts (void)
+{
+  return BGHOSTS;
+}
+
 static void edges_free (HyperEdges * a)
 {
   free (a->target);

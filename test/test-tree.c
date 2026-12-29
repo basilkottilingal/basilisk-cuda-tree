@@ -40,7 +40,7 @@ static double compare_values (const void * our, int s, TreeIds * t, scalar p,
   reset ({mark}, 0.);
   for (int l = 0; l <= depth(); l++)
     foreach_boundary_level (l)
-      mark[] = 1.;
+      mark[] = tree_basilisk_fills (point);
   const Real * filled = tree_field_get (t, mark);
 
   const TreeLinks * a = our_links (our);

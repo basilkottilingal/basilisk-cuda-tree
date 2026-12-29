@@ -4,6 +4,8 @@
    -DCPU_REFINE=1: with functions which cannot be kernels. They are done on the
    CPU, between the others, with a warning.
    -DCOARSEN=1: a field has its own coarsen(): all is done by Basilisk's version */
+/* it reads values two cells away: Basilisk only fills one layer by default */
+#define BGHOSTS 2
 #include "utils.h"
 #include "fractions.h"
 

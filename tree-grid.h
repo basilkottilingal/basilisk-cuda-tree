@@ -743,6 +743,11 @@ trace
 void init_grid (int n)
 {
   free_grid();
+  if (tree_bghosts() < BGHOSTS) {
+    fprintf (stderr, "tree: this program needs %d layers of ghost cells, but the "
+	     "library was compiled with -DBGHOSTS=%d\n", BGHOSTS, tree_bghosts());
+    exit (1);
+  }
   int depth = 0;
   while (n > 1) {
     if (n % 2) {

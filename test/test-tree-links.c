@@ -135,6 +135,16 @@ static void apply_edges (const TreeLinks * h, Real * f, const TreeBC * bc)
   }
 }
 
+/* boundary(), then any value where Basilisk leaves `undefined`: reading it stops the
+   program. These cells are not compared, see mark */
+static void boundary_and_corners (scalar p)
+{
+  boundary ({p});
+  foreach_boundary_level (0)
+    if (!tree_basilisk_fills (point))
+      p[] = 0.;
+}
+
 /* what the edges give must be what Basilisk's boundary() gives */
 static void check_edges (TreeIds * t, const TreeLinks * h, scalar p,
 			 scalar mark, const TreeBC * bc)
@@ -143,10 +153,10 @@ static void check_edges (TreeIds * t, const TreeLinks * h, scalar p,
   reset ({mark}, 0.);
   for (int l = 0; l <= depth(); l++)
     foreach_boundary_level (l)
-      mark[] = 1.;
+      mark[] = tree_basilisk_fills (point);
   const Real * m = tree_field_get (t, mark);
 
-  boundary ({p});
+  boundary_and_corners (p);
   const Real * f = tree_field_get (t, p);
   Real * g = (Real *) malloc (h->n*sizeof (Real));
   int * written = (int *) calloc (h->n, sizeof (int));
@@ -442,9 +452,9 @@ static void check_gpu_boundary (TreeIds * t, const TreeLinks * h,
   reset ({mark}, 0.);
   for (int l = 0; l <= depth(); l++)
     foreach_boundary_level (l)
-      mark[] = 1.;
+      mark[] = tree_basilisk_fills (point);
   const Real * m = tree_field_get (t, mark);
-  boundary ({p});
+  boundary_and_corners (p);
   const Real * f = tree_field_get (t, p);
   Real * g = (Real *) malloc (h->n*sizeof (Real));
   for (int id = 0; id < h->n; id++)
@@ -467,6 +477,8 @@ static void check_gpu_boundary (TreeIds * t, const TreeLinks * h,
       CHECK (e <= eps);
       emax = max(emax, e);
     }
+    else if (h->flags[id] && tree_level (h, id) == 0)
+      CHECK (g[id] != (Real) 1e30); // corners which only we fill
     else { // ghost cells which are too far: not written
       far++;
       CHECK (g[id] == (Real) 1e30);
@@ -557,7 +569,7 @@ int main (int argc, char * argv[])
 	p[] = ring (x - shift, y, z);
       adapt_wavelet ({p}, (double[]){tolerance}, maxlevel, 2);
     }
-    boundary ({p});
+    boundary_and_corners (p);
     tree_ids_update (&t);
     timer tm = timer_start();
     tree_links_update (&h, &t);

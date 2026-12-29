@@ -49,9 +49,14 @@
   #  error "GHOSTS limit"
   #endif
 
+  /* The layers of ghost cells which get a value. All of them by default: a missing
+     one gives wrong results, e.g. with heights.h, and the second one costs nearly
+     nothing on the card. A program which only needs one can be compiled with
+     -DBGHOSTS=1. The library should keep both: see tree_bghosts().
+     Do not write a number here: qcc looks for lines such as "define BGHOSTS 2" in
+     all the files, and the last one wins */
   #ifndef BGHOSTS
-  #  define BGHOSTS (1)  /* the parentheses matter: qcc looks for lines such as
-                            define BGHOSTS 2, in heights.h, and the last one wins */
+  #  define BGHOSTS GHOSTS
   #elif BGHOSTS > GHOSTS
   #  error "BGHOSTS should be <= GHOSTS"
   #endif

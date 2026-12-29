@@ -35,6 +35,10 @@ done
 LOCK=${XDG_RUNTIME_DIR:-/tmp}/gpu-tree.lock
 alone() { flock $LOCK "$@"; }
 
+# our library fills all the layers of ghost cells, Basilisk only one by default: ask
+# it for the same, to compare them
+LAYERS=-DBGHOSTS=2
+
 # the lookup table against dense arrays: dimension
 lookup() {
   gcc -std=c99 -Wall -Wextra $SAN -Ddimension=$1 \
@@ -60,7 +64,7 @@ tree() {
 owntree() {
   local O="gcc -std=c99 -Wall -Wextra $SAN -DFAMILY_POOL_MIN=4 -Ddimension=$1 -c"
   $O nano-vdb.c && $O family-pool.c && $O tree.c && $O our-tree.c &&
-  $BASILISK/qcc -Wall $SAN -disable-dimensions -grid=$2 test-tree.c \
+  $BASILISK/qcc -Wall $SAN -disable-dimensions $LAYERS -grid=$2 test-tree.c \
     nano-vdb.o family-pool.o tree.o our-tree.o -o t -lm || return 1
   local level=$3 rounds=$4 p bad=0; shift 4
   for p in "$@"; do
@@ -74,7 +78,7 @@ owntreegpu() {
   local O="gcc -std=c99 -O2 -Ddimension=$1 -c"
   $O nano-vdb.c && $O family-pool.c && $O tree.c && $O our-tree.c &&
   nvcc -arch=sm_86 -O2 -Ddimension=$1 -c tree-gpu.cu -o gpu.o &&
-  $BASILISK/qcc -O2 -Wall -DTEST_GPU=1 -disable-dimensions -grid=$2 \
+  $BASILISK/qcc -O2 -Wall -DTEST_GPU=1 -disable-dimensions $LAYERS -grid=$2 \
     test-tree.c nano-vdb.o family-pool.o tree.o our-tree.o gpu.o -o t \
     -L$(dirname $(which nvcc))/../lib64 \
     -lcudart_static -lstdc++ -ldl -lrt -lpthread -lm && alone ./t $3 $4 $5
@@ -98,7 +102,7 @@ treegpu() {
 # links and copies of fields: dimension grid level periodic
 links() {
   gcc -std=c99 $SAN -Ddimension=$1 -c nano-vdb.c -o nano-vdb.o &&
-  $BASILISK/qcc -Wall $SAN -disable-dimensions -grid=$2 \
+  $BASILISK/qcc -Wall $SAN -disable-dimensions $LAYERS -grid=$2 \
     test-tree-links.c nano-vdb.o -o t -lm && alone ./t $3 $4
 }
 
@@ -109,7 +113,7 @@ laplacian() {
   gcc -std=c99 -O2 $P -Ddimension=$2 -c nano-vdb.c -o nano-vdb.o &&
   nvcc -arch=sm_86 -O2 $P -Ddimension=$2 -c tree-gpu.cu -o gpu.o &&
   nvcc -arch=sm_86 -O2 $P -Ddimension=$2 -c test-neighbor.cu -o neighbor.o &&
-  $BASILISK/qcc -O2 -Wall $P -DTEST_GPU=1 -disable-dimensions -grid=$3 \
+  $BASILISK/qcc -O2 -Wall $P -DTEST_GPU=1 -disable-dimensions $LAYERS -grid=$3 \
     test-tree-links.c nano-vdb.o gpu.o neighbor.o -o t -L$(dirname $(which nvcc))/../lib64 \
     -lcudart_static -lstdc++ -ldl -lrt -lpthread -lm && alone ./t $4 $5 $6
 }
@@ -141,10 +145,35 @@ adapt() {
   local P="-DFAMILY_POOL_MIN=16 -Ddimension=$1"
   gcc -std=c99 -O2 -fopenmp $P -c nano-vdb.c family-pool.c tree.c our-tree.c &&
   nvcc -arch=sm_86 -O2 $P -c test-adapt.cu -o gpu.o &&
-  $BASILISK/qcc -O2 -Wall -disable-dimensions -grid=$2 test-adapt.c \
+  $BASILISK/qcc -O2 -Wall -disable-dimensions $LAYERS -grid=$2 test-adapt.c \
     nano-vdb.o family-pool.o tree.o our-tree.o gpu.o -o t \
     -L$(dirname $(which nvcc))/../lib64 -lgomp \
     -lcudart_static -lstdc++ -ldl -lrt -lpthread -lm && alone ./t $3 $4 $5
+}
+
+# the layers of ghost cells, for each value of BGHOSTS in the library and in the
+# program. The library must not have fewer than the program: grid
+layers() {
+  local l case flags expect result bad=0
+  cp grid/layers.c .
+  sed 's/#include "utils.h"/&\n#include "fractions.h"\n#include "heights.h"/' \
+    layers.c > heights.c
+  for l in "" 1; do
+    mkdir -p lib$l && ( cd lib$l && gcc -std=c99 -O1 -Ddimension=2 -I../cuda \
+      ${l:+-DBGHOSTS=$l} -c ../cuda/{tree,family-pool,nano-vdb}.c ) || return 1
+    # the program, and what it must print
+    for case in "layers.c:2 2" "-DBGHOSTS=1 layers.c:1 1" "heights.c:2 2" \
+		"-DBGHOSTS=1 heights.c:2 2"; do
+      flags=${case%:*} expect=${case#*:}
+      [ "$l$expect" = "12 2" ] && expect="needs 2 layers"
+      $BASILISK/qcc -O1 -disable-dimensions -I./cuda -grid=$1 $flags \
+        lib$l/*.o -o layers -lm > layers.log 2>&1 || { cat layers.log; return 1; }
+      result=$(alone ./layers 2>&1)
+      echo "library ${l:-default}, $flags: $result"
+      [[ "$result" == *"$expect"* ]] || { echo "  expected: $expect"; bad=1; }
+    done
+  done
+  return $bad
 }
 
 # A Basilisk program with our tree as its grid, against Basilisk's own tree:
@@ -218,6 +247,7 @@ run "own tree 3D"             owntree 3 octree 5 25 0 1 3
 run "grid 2D"                 grid adapt cpu/quadtree 2 1e-8 -DJACOBI=1
 run "grid 2D, walls"          grid adapt cpu/quadtree 2 1e-8 -DJACOBI=1 -DWALLS=1
 run "grid 2D, walls, x"       grid adapt cpu/quadtree 2 1e-8 -DJACOBI=1 -DWALLS=1 -DPERIODIC_X=1
+run "layers of ghost cells"   layers cpu/quadtree
 run "refine 2D"               grid refine cpu/quadtree 2 1e-8
 run "refine 3D, walls"        grid refine cpu/octree 3 1e-8 -DWALLS=1
 # the default relaxation of Basilisk on the CPU depends on the order of the cells, and

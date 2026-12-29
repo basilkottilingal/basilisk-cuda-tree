@@ -157,6 +157,10 @@
   Tree * tree_new     (int level, int periodic);  /* periodic: see Tree */
   void   tree_free    (Tree * t);
 
+  /* BGHOSTS of the library. The program must not have more: its last layer would
+     not be in the lists, and never get a value */
+  int    tree_bghosts (void);
+
   /* Refines a leaf, and first the coarser cells around it if the balance
      requires it. Returns the first child, or -1 if this is not possible: not a
      leaf, or level TREE_MAX_DEPTH. The coarse values must be known around

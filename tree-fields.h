@@ -159,7 +159,44 @@ static int tree_ghost_source (const TreeLinks * h, const TreeIds * t,
 	    if (*side)
 	      return source;
 	  }
+  if (t->index[id].level == 0) {
+    /* a corner of the root which is not at the same distance from its sides, with
+       BGHOSTS = 2. Basilisk does not find the root (see tree_basilisk_fills()),
+       but tree_mirror() does */
+    *side = 0;
+    for (int d = 0; d < dimension; d++)
+      if (!tree_axis_is_periodic (d) && t->index[id].x[d] != GHOSTS)
+	*side |= 1 << (2*d + (t->index[id].x[d] < GHOSTS));
+    return TREE_ROOT_ID;
+  }
   return -1;
+}
+
+/**
+Does Basilisk give a value to this ghost cell of foreach_boundary_level()? It moves
+by the same distance along all the axes. On level 0, which is a single cell, this
+can end outside, and the value is `undefined`. */
+
+static bool tree_basilisk_fills (Point point)
+{
+  int index[] = {point.i,
+#if dimension > 1
+		 point.j,
+#endif
+#if dimension > 2
+		 point.k,
+#endif
+  }, distance = 0;
+  if (point.level > 0)
+    return true;
+  for (int d = 0; d < dimension; d++) {
+    int out = abs (index[d] - GHOSTS);
+    if (out && distance && out != distance)
+      return false;
+    if (out)
+      distance = out;
+  }
+  return true;
 }
 
 /**

@@ -248,6 +248,12 @@ static bool is_argument (const External * g)
   return false;
 }
 
+/* The variable which is the position in foreach_region() */
+static inline bool is_sample (const External * g, const LoopRegion * region)
+{
+  return region->sample && g->pointer == region->sample && g->type == sym_COORD;
+}
+
 static void write_declaration (Text * t, const External * g)
 {
   text_add (t, "%s %s%s", type_string (g), g->name, g->reduct ? "_in_" : "");
@@ -526,10 +532,27 @@ static bool externals_add (Externals * e, External * g, const ForeachData * loop
   return true;
 }
 
-static bool externals_check (const Externals * e, const ForeachData * loop)
+/* Is this name in the text, as a whole word? */
+static bool is_in_text (const char * name, const char * text)
+{
+  int n = strlen (name);
+  for (const char * s = text; (s = strstr (s, name)); s += n)
+    if ((s == text || !(isalnum (s[-1]) || s[-1] == '_')) &&
+	!(isalnum (s[n]) || s[n] == '_'))
+      return true;
+  return false;
+}
+
+/* The arguments of the loop itself are also in the list, for example the side in
+   foreach_boundary(): their type does not matter if the body does not use them */
+static bool externals_check (const Externals * e, const ForeachData * loop,
+			     const char * kernel)
 {
   for (const External * g = e->first; g; g = g->next) {
     const char * error = NULL;
+    if (g->type != sym_function_definition && !type_string (g) &&
+	!is_in_text (g->name, kernel))
+      continue;
     if (g->type != sym_function_definition && !type_string (g))
       error = "unknown type";
     else if (g->reduct && !strchr ("+mM", g->reduct))
@@ -550,7 +573,7 @@ static bool externals_check (const Externals * e, const ForeachData * loop)
 }
 
 static bool externals_merge (Externals * e, External * externals,
-			     const ForeachData * loop)
+			     const ForeachData * loop, const char * kernel)
 {
   static External ext[] = {
     { .name = "X0", .type = sym_DOUBLE, .pointer = &X0, .global = 1 },
@@ -567,7 +590,7 @@ static bool externals_merge (Externals * e, External * externals,
   for (External * g = externals; g && g->name; g++)
     if (!externals_add (e, g, loop))
       return false;
-  return externals_check (e, loop);
+  return externals_check (e, loop, kernel);
 }
 
 /**
@@ -673,9 +696,12 @@ static uint64_t hash_external (uint64_t h, const External * g)
   return h;
 }
 
-static uint64_t hash_kernel (const External * externals, const char * kernel)
+static uint64_t hash_kernel (const External * externals, const char * kernel,
+			     const LoopRegion * region)
 {
   uint64_t h = 14695981039346656037ULL;
+  int kind = region->sample ? 1 : region->side ? 2 : 0;
+  h = hash_add (h, &kind, sizeof (kind));
   h = hash_add (h, &kernel, sizeof (kernel));      /* a text of the program */
   h = hash_add (h, &N, sizeof (N));
   h = hash_add (h, &nconst, sizeof (nconst));
@@ -694,7 +720,8 @@ static uint64_t hash_kernel (const External * externals, const char * kernel)
 ## Making a kernel */
 
 static bool make_kernel (CardKernel * k, const ForeachData * loop,
-			 External * externals, const char * kernel)
+			 External * externals, const char * kernel,
+			 const LoopRegion * region)
 {
   const char * error = strstr (kernel, "@error ");
   if (error) {
@@ -703,7 +730,7 @@ static bool make_kernel (CardKernel * k, const ForeachData * loop,
     return false;
   }
   Externals e = {NULL};
-  if (!externals_merge (&e, externals, loop))
+  if (!externals_merge (&e, externals, loop, kernel))
     return false;
 
   Text t = {0};
@@ -722,7 +749,7 @@ static bool make_kernel (CardKernel * k, const ForeachData * loop,
   k->size = sizeof (TreeKernel) + k->nconst*sizeof (real);
   for (External * g = e.first; g; g = g->next)
     if (g->global && is_argument (g)) {
-      text_add (&t, "  ");
+      text_add (&t, is_sample (g, region) ? "  mutable " : "  ");
       write_declaration (&t, g);
       text_add (&t, ";\n");
       k->size = write_argument (NULL, k->size, g);
@@ -738,9 +765,17 @@ static bool make_kernel (CardKernel * k, const ForeachData * loop,
       }
     }
   text_add (&t, "};\nstruct _Local {\n");
+  if (region->sample) {
+    text_add (&t, "  TreeRegion _region;\n");
+    k->localsize = sizeof (TreeRegion);
+  }
+  if (region->side) {
+    text_add (&t, "  int _side; mutable int level;\n");
+    k->localsize = 2*sizeof (int);
+  }
   for (External * g = e.first; g; g = g->next)
     if (!g->global && is_argument (g)) {
-      text_add (&t, "  ");
+      text_add (&t, is_sample (g, region) ? "  mutable " : "  ");
       write_declaration (&t, g);
       text_add (&t, ";\n");
       k->localsize = write_argument (NULL, k->localsize, g);
@@ -758,7 +793,7 @@ static bool make_kernel (CardKernel * k, const ForeachData * loop,
       }
       k->local[k->nlocal++] = number;
     }
-  if (!k->nlocal)
+  if (!k->localsize)
     text_add (&t, "  int _unused;\n"), k->localsize = sizeof (int);
   text_add (&t, "};\n%s", kernel_functions);
   if (k->size + k->localsize > 4000) {
@@ -791,12 +826,37 @@ static bool make_kernel (CardKernel * k, const ForeachData * loop,
 		  g->global ? "_GLOB_VAL_" : "_LOC_VAL_", g->name);
       nred++;
     }
+
+  /**
+  In foreach_region() the body is done for each point which is in the leaf. The
+  position of the point is a variable of the program. It is the only argument which
+  a kernel can change. */
+
+  if (region->sample) {
+    const External * p = NULL;
+    for (const External * g = e.first; g && !p; g = g->next)
+      if (is_sample (g, region))
+	p = g;
+    if (!p) {
+      fprintf (stderr, "%s:%d: CUDA: error: the position is not a simple variable\n",
+	       loop->fname, loop->line);
+      text_free (&t);
+      return false;
+    }
+    text_add (&t, "const TreeRegion * const _region_ = &_local_._region;\n"
+	      "#define _sample_ %s(%s)\n",
+	      p->global ? "_GLOB_VAL_" : "_LOC_VAL_", p->name);
+  }
+
   text_add (&t, "if (_n_ < tree_range_size (&_ctx_->_k.range))\n"
 	    "for (bool _once_ = true; _once_; _once_ = false) {\n"
 	    "Point point;\n"
 	    "point.axis = 0;\n"
-	    "point.id = tree_range_id (_TREE_, &_ctx_->_k.range, _n_, &point.axis);\n"
-	    "point.level = tree_level (_TREE_, point.id);\n"
+	    "point.id = tree_range_id (_TREE_, &_ctx_->_k.range, _n_, &point.axis);\n");
+  if (region->side)
+    text_add (&t, "point.id = _boundary_leaf (_TREE_, point.id, _local_._side);\n"
+	      "if (point.id < 0) continue;\n");
+  text_add (&t, "point.level = tree_level (_TREE_, point.id);\n"
 	    "point.i = tree_x (_TREE_, point.id, 0);\n"
 	    "point.j = tree_x (_TREE_, point.id, 1);\n"
 #if dimension == 3
@@ -806,7 +866,56 @@ static bool make_kernel (CardKernel * k, const ForeachData * loop,
   for (const External * g = e.first; g; g = g->next)
     if (!is_argument (g) && !g->reduct && !g->global && is_normal_variable (g))
       write_external (&t, g);
-  text_add (&t, "%s\n}\n", kernel);
+  if (region->sample)
+    text_add (&t, "int _cell[3], _first[3], _last[3];\n"
+	      "bool _any = true;\n"
+	      "for (int _d = 0; _d < dimension && _any; _d++) {\n"
+	      "_cell[_d] = tree_x (_TREE_, point.id, _d) - GHOSTS;\n"
+	      "_any = _region_points (_region_, _d, _cell[_d], point.level,"
+	      " &_first[_d], &_last[_d]);\n}\n"
+#if dimension == 2
+	      "_first[2] = 0, _last[2] = _region_->n[2] - 1;\n"
+	      "#define _inside_(d,x) ((d) == 2 || "
+#else
+	      "#define _inside_(d,x) ("
+#endif
+	      "_region_inside (_region_, d, x, _cell[d], point.level))\n"
+	      "if (_any)\n"
+	      "for (int _i = _first[0]; _i <= _last[0]; _i++) {\n"
+	      "double _px = _region_position (_region_, 0, _i);\n"
+	      "if (_inside_(0,_px))\n"
+	      "for (int _j = _first[1]; _j <= _last[1]; _j++) {\n"
+	      "double _py = _region_position (_region_, 1, _j);\n"
+	      "if (_inside_(1,_py))\n"
+	      "for (int _k = _first[2]; _k <= _last[2]; _k++) {\n"
+	      "double _pz = _region_position (_region_, 2, _k);\n"
+	      "if (_inside_(2,_pz)) {\n"
+	      "_sample_.x = _px, _sample_.y = _py, _sample_.z = _pz;\n"
+	      "%s\n}}}}\n}\n", kernel);
+  else if (region->side)
+
+    /**
+    In foreach_boundary() the direction of the ghost cell is ig, jg, kg, and the
+    position is the centre of the face. qcc does not write these definitions, because
+    they are in the loop itself on the CPU. For it, `level` is an unknown variable of
+    the program: _LOC_VAL_(level). */
+
+    text_add (&t, "const int _out = _local_._side & 1 ? -1 : 1, _axis = _local_._side/2;\n"
+	      "const int ig = _axis == 0 ? _out : 0, jg = _axis == 1 ? _out : 0,"
+	      " kg = _axis == 2 ? _out : 0;\n"
+	      "const int level = point.level;\n"
+	      "_local_.level = level;\n"
+	      "const real Delta = _GLOB_VAL_(L0)/(1 << level), Delta_x = Delta,"
+	      " Delta_y = Delta;\n"
+	      "const real x = ((ig + 1)/real(2) + (point.i - GHOSTS))*Delta + _GLOB_VAL_(X0);\n"
+	      "const real y = ((jg + 1)/real(2) + (point.j - GHOSTS))*Delta + _GLOB_VAL_(Y0);\n"
+#if dimension == 3
+	      "const real Delta_z = Delta;\n"
+	      "const real z = ((kg + 1)/real(2) + (point.k - GHOSTS))*Delta + _GLOB_VAL_(Z0);\n"
+#endif
+	      "{\n%s\n}\n}\n", kernel);
+  else
+    text_add (&t, "%s\n}\n", kernel);
   nred = 0;
   for (const External * g = externals; g && g->name; g++)
     if (g->reduct)
@@ -828,14 +937,14 @@ static bool make_kernel (CardKernel * k, const ForeachData * loop,
 
 /* The kernel for this loop, or NULL if it cannot be done. */
 static CardKernel * find_kernel (ForeachData * loop, External * externals,
-				 const char * kernel)
+				 const char * kernel, const LoopRegion * region)
 {
-  uint64_t hash = hash_kernel (externals, kernel);
+  uint64_t hash = hash_kernel (externals, kernel, region);
   for (int i = 0; i < _nkernels; i++)
     if (_kernels[i].hash == hash)
       return _kernels[i].kernel ? &_kernels[i] : NULL;
   CardKernel k = { .hash = hash };
-  make_kernel (&k, loop, externals, kernel);
+  make_kernel (&k, loop, externals, kernel, region);
   _kernels = sysrealloc (_kernels, (_nkernels + 1)*sizeof (CardKernel));
   _kernels[_nkernels++] = k;                /* also if there was an error */
   return k.kernel ? &_kernels[_nkernels - 1] : NULL;
@@ -923,6 +1032,10 @@ static LoopResult loop_on_card (ForeachData * loop, const LoopRegion * region,
     if (point.level >= 0)
       range.id = _AT(point,0,0,0), range.n[0] = 1;
   }
+  else if (region->side) {                        /* the ghost cells, all levels */
+    const HyperEdges * a = &card_links()->edges[TREE_BOUNDARY];
+    range.list[0] = a->target, range.n[0] = a->n;
+  }
   else if (region->loop == TREE_REFINED || region->loop == TREE_TO_COARSEN)
     range = card_adapted (region->loop, region->level, true);
   else
@@ -957,7 +1070,7 @@ static LoopResult loop_on_card (ForeachData * loop, const LoopRegion * region,
       }
 
   number_fields (externals);
-  CardKernel * k = find_kernel (loop, externals, kernel);
+  CardKernel * k = find_kernel (loop, externals, kernel, region);
   if (!k)
     return NOT_POSSIBLE;
 
@@ -978,6 +1091,24 @@ static LoopResult loop_on_card (ForeachData * loop, const LoopRegion * region,
   for (int i = 0; i < k->nglobal; i++)
     n = write_argument (ctx, n, &k->arguments[i]);
   n = 0;
+  if (region->sample) {
+    TreeRegion r = {
+      .start  = { region->box[0].x, region->box[0].y, region->box[0].z },
+      .width  = { region->box[1].x - region->box[0].x,
+		  region->box[1].y - region->box[0].y,
+		  region->box[1].z - region->box[0].z },
+      .origin = { X0, Y0, Z0 }, .L0 = L0,
+      .n = { region->n.x, region->n.y, region->n.z }
+    };
+    tree_region_init (&r);
+    memcpy (local, &r, sizeof (r));
+    n = sizeof (r);
+  }
+  if (region->side) {
+    int side[2] = { region->side - 1 };
+    memcpy (local, side, sizeof (side));
+    n = sizeof (side);
+  }
   for (int i = 0; i < k->nlocal; i++)
     n = write_argument (local, n, &externals[k->local[i]]);
   card_run (k->kernel, t, (void *[]){ ctx, local });

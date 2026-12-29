@@ -18,7 +18,92 @@
     TreeRange range;
   } TreeKernel;
 
+  /* foreach_region(): regular points in a box. In double, to find the same leaves
+     as locate() */
+  typedef struct {
+    double start [3], width [3];     /* the box */
+    double origin [3], L0;           /* the domain */
+    int n [3];
+    /* for a first test, in float. Along each axis, with X the position between 0 and 1
+       in the domain, X*scale + offset is the number of the point there. If the box
+       has no width there is no such number, and offset is the X of all the points */
+    float scale [3], offset [3], margin [3];
+  } TreeRegion;
+
+  static inline void tree_region_init (TreeRegion * r)
+  {
+    for (int d = 0; d < 3; d++) {
+      double x = r->origin [d] - r->start [d], w = r->width [d];
+      double scale = w == 0. ? 0. : r->L0/w*r->n [d];
+      double offset = w == 0. ? - x/r->L0 : x/w*r->n [d] - 0.5;
+      double size = (scale < 0. ? - scale : scale) + (offset < 0. ? - offset : offset);
+      r->scale [d] = scale, r->offset [d] = offset;
+      /* more than the rounding of float */
+      r->margin [d] = 1e-6*(size + 1.) + (w == 0. ? 0. : 0.01);
+    }
+  }
+
   #ifdef TREE_KERNEL_CODE
+
+  /**
+  ## Points of foreach_region()
+
+  The kernel runs on the leaves, and each one does the points which are inside it.
+  A point is always in one leaf only, also between two leaves: its position does not
+  depend on the leaf, and multiplying by 1 << level is exact. */
+
+  /* The position of point i. No fused multiply-add: the CPU does not do it */
+  static __forceinline__ double _region_position (const TreeRegion * r, int d,
+                                                  int i)
+  {
+    return __dadd_rn (r->start [d], __dmul_rn (r->width [d]/r->n [d], i + 0.5));
+  }
+
+  /* As in locate(). cell: the index of the leaf, without the ghost cells */
+  static __forceinline__ bool _region_inside (const TreeRegion * r, int d,
+                                              double x, int cell, int level)
+  {
+    return floor ((x - r->origin [d])/r->L0*(1 << level)) == cell;
+  }
+
+  /* first and last: the points which can be in the leaf. False if there are none.
+     This rejects most of the leaves, so it is only in float: double is slow on many
+     cards. The margin can give too many points: _region_inside() decides */
+  static __forceinline__ bool _region_points (const TreeRegion * r, int d,
+                                              int cell, int level,
+                                              int * first, int * last)
+  {
+    float size = 1.f/(1 << level), x = cell*size, margin = r->margin [d];
+    *first = 0, *last = r->n [d] - 1;
+    if (r->scale [d] == 0.f)                        /* all at the same place */
+      return r->offset [d] >= x - margin && r->offset [d] <= x + size + margin;
+    float a = x*r->scale [d] + r->offset [d], b = a + size*r->scale [d];
+    /* a box can also go from right to left */
+    float low = ceilf (fminf (a, b) - margin), high = floorf (fmaxf (a, b) + margin);
+    if (low > high || low > (float) *last || high < 0.f)
+      return false;
+    if (low > 0.f)
+      *first = (int) low;
+    if (high < (float) *last)
+      *last = (int) high;
+    return true;
+  }
+
+  /**
+  ## Cells of foreach_boundary()
+
+  The kernel runs on all the ghost cells. Returns the leaf beside this one, on the
+  given side (right, left, top...), or -1: for another side, a corner, the second
+  layer, or if the cell inside is refined. Each leaf is found once. */
+
+  static __forceinline__ int _boundary_leaf (const TreeLinks * t, int ghost,
+                                             int side)
+  {
+    uint8_t crossed;
+    int id = tree_mirror (t, ghost, &crossed);
+    return id >= 0 && crossed == 1 << side && (t->flags [id] & TREE_NODE_LEAF) &&
+      tree_beside (t, id, side/2, !(side & 1)) == ghost ? id : -1;
+  }
 
   /**
   ## Cells

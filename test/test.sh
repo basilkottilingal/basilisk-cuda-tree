@@ -198,9 +198,12 @@ grid() {
   if [ $f = drop ] || [ $f = heights ]; then
     grep "done on CPU\|kernels launched" own.err
     ! grep "done on CPU" own.err | grep -qv "curvature.h\|fractions.h" || return 1
+  elif [ $f = discharge ]; then      # one of its loops uses a struct
+    grep "done on CPU\|kernels launched" own.err
+    ! grep "done on CPU" own.err | grep -qv "discharge.h:32" || return 1
   else
     cat own.err
-    [[ "$*" == *CPU_REFINE* ]] || ! grep -q "error\|done on CPU" own.err || return 1
+    [[ "$*" == *CPU_REFINE* ]] || [[ "$*" == *ARRAY* ]] || ! grep -q "error\|done on CPU" own.err || return 1
   fi
   python3 grid/compare.py $d ref.txt own.txt $tol
 }
@@ -253,6 +256,8 @@ run "refine 3D, walls"        grid refine cpu/octree 3 1e-8 -DWALLS=1
 # the default relaxation of Basilisk on the CPU depends on the order of the cells, and
 # ours is different after adapting. Red/black does not
 RB=-DGAUSS_SEIDEL=1
+run "region 2D, CPU"          grid region cpu/quadtree 2 1e-11
+run "boundary 3D, CPU"        grid boundary cpu/octree 3 1e-11
 run "heights 2D"              grid heights cpu/quadtree 2 1e-9 -DORDER_FREE=1
 run "heights 2D, walls"       grid heights cpu/quadtree 2 1e-9 -DORDER_FREE=1 -DWALLS=1
 run "heights 3D, walls"       grid heights cpu/octree 3 1e-9 -DORDER_FREE=1 -DWALLS=1
@@ -313,6 +318,22 @@ if [ $gpu = 1 ]; then
   run "refine 2D, GPU and CPU"   grid refine cuda/double/quadtree 2 1e-8 -DCPU_REFINE=1
   run "refine 3D, GPU"           grid refine cuda/double/octree 3 1e-8
   run "refine 3D, GPU, walls"    grid refine cuda/double/octree 3 1e-8 -DWALLS=1
+  # foreach_region(): points in a box. With an array, it must stay on the CPU
+  run "region 2D"                grid region cuda/double/quadtree 2 1e-11
+  run "region 2D, periodic"      grid region cuda/double/quadtree 2 1e-11 -DPERIODIC=1
+  run "region 2D, other size"    grid region cuda/double/quadtree 2 1e-11 -DSIZE=2.7
+  run "region 2D, array"         grid region cuda/double/quadtree 2 1e-11 -DARRAY=1
+  run "region 3D"                grid region cuda/double/octree 3 1e-11
+  run "region 3D, periodic"      grid region cuda/double/octree 3 1e-11 -DPERIODIC=1
+  run "region 3D, other size"    grid region cuda/double/octree 3 1e-11 -DSIZE=2.7
+  run "region 3D, float"         grid region cuda/octree 3 1e-3
+  # foreach_boundary(): the leaves along one side
+  run "boundary 2D"              grid boundary cuda/double/quadtree 2 1e-11
+  run "boundary 2D, periodic x"  grid boundary cuda/double/quadtree 2 1e-11 -DPERIODIC_X=1
+  run "boundary 3D"              grid boundary cuda/double/octree 3 1e-11
+  run "boundary 3D, periodic x"  grid boundary cuda/double/octree 3 1e-11 -DPERIODIC_X=1
+  run "boundary 3D, float"       grid boundary cuda/octree 3 1e-3
+  run "discharge 2D"             grid discharge cuda/double/quadtree 2 1e-11
   run "heights 2D, GPU"          grid heights cuda/double/quadtree 2 1e-9 -DORDER_FREE=1
   run "heights 2D, GPU, walls"   grid heights cuda/double/quadtree 2 1e-9 -DORDER_FREE=1 -DWALLS=1
   run "heights 3D, GPU"          grid heights cuda/double/octree 3 1e-9 -DORDER_FREE=1

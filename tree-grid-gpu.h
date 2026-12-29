@@ -19,9 +19,9 @@ differences are:
 * loops on levels do not apply boundary conditions, as for tree.h on the CPU.
 * each block of threads does its part of the reductions.
 
-Always on the CPU: foreach_vertex(), foreach_boundary(), foreach_region(), all
-the traversals of the tree (foreach_cell()...), and what the card cannot do
-(printing, calls to unknown functions...): there is then a warning. */
+Always on the CPU: foreach_vertex(), all the traversals of the tree
+(foreach_cell()...), and what the card cannot do (printing, calls to unknown
+functions...): there is then a warning. */
 
 #include "tree-card.h"
 
@@ -37,6 +37,11 @@ typedef struct {
   TreeLoop loop;
   int level;
   coord p;                                       /* for foreach_point() */
+  /* for foreach_region(): the box, the number of points along each axis, and the
+     variable which is the position of the point */
+  const coord * box, * sample;
+  coord n;
+  int side;                       /* for foreach_boundary(): the side, plus one */
 } LoopRegion;
 
 bool on_cpu = false;                             /* true: no kernels at all */
@@ -65,7 +70,7 @@ bool tree_end_stencil (ForeachData * loop, const LoopRegion * region,
 Loops on the leaves use the functions of cartesian-common.h, which also check
 the stencils. Loops on levels are written by people who know the tree: they can
 also write in the neighbours or in the children. There we only need to know which
-fields are used. */
+fields are used. The same for foreach_boundary(). */
 
 static bool _level_loop = false;
 
@@ -190,16 +195,27 @@ macro2 foreach_region_stencil (coord _p, coord _box[2], coord _n,
 			       const char * _kernel)
 {
   foreach_stencil_generic (flags, reductions, TREE_LEAVES,
-			   2, _externals, _kernel)
+			   _parallel, _externals, _kernel) {
+    if (_n.x < 1) _n.x = 1;                       /* as in foreach_region() */
+    if (_n.y < 1) _n.y = 1;
+    if (_n.z < 1) _n.z = 1;
+    _region.box = _box, _region.n = _n, _region.sample = &_p;
     {...}
+  }
 }
 
 macro2 foreach_boundary_stencil (int _b, char flags, Reduce reductions,
 				 int _parallel, External * _externals,
 				 const char * _kernel)
 {
-  foreach_stencil_generic (flags, reductions, TREE_LEAVES, 2, _externals, _kernel)
+  foreach_stencil_generic (flags, reductions, TREE_LEAVES,
+			   _parallel, _externals, _kernel) {
+    /* as in Basilisk on the CPU: no automatic boundary conditions, and the body can
+       write in the ghost cells */
+    _level_loop = true;
+    _region.side = (_b) + 1;
     {...}
+  }
 }
 
 macro2 foreach_level_stencil (int _level, char flags, Reduce reductions,

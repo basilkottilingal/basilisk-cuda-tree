@@ -82,11 +82,11 @@ static const char kernel_preamble[] =
   "typedef unsigned int uint;\n"
   "struct ivec2 { int x, y; };\n"
   "struct ivec3 { int x, y, z; };\n"
-  "struct vec2 { float x, y; };\n"
-  "struct vec3 { float x, y, z; };\n"
-  "struct vec4 { float r, g, b, a; };\n"
   "struct dvec2 { double x, y; };\n"
   "struct dvec3 { double x, y, z; };\n"
+  "struct vec2 { float x, y; __device__ operator dvec2() const { return {x, y}; } };\n"
+  "struct vec3 { float x, y, z; __device__ operator dvec3() const { return {x, y, z}; } };\n"
+  "struct vec4 { float r, g, b, a; };\n"
   "inline int clamp (int x, int a, int b) { return max(a, min(x, b)); }\n"
   "#define real " GPU_REAL "\n"
   "#define coord " GPU_VEC3 "\n"
@@ -163,7 +163,24 @@ static const char kernel_preamble[] =
   "#define ast_pointer(x) (x)\n"
   "#ifndef NULL\n#define NULL 0\n#endif\n"
   "#define pi 3.14159265358979\n"
-  "#define nodata ((real) 1e30)\n";
+  "#define nodata ((real) 1e30f)\n";              /* as in common.h */
+
+#if SINGLE_PRECISION
+/* A kernel which calculates in double precision: see use_double() */
+static const char kernel_double[] =
+  "#if TREE_DOUBLE\n"
+  "#undef real\n"
+  "#undef coord\n"
+  "#undef _coord\n"
+  "#define real double\n"
+  "#define coord dvec3\n"
+#if dimension == 2
+  "#define _coord dvec2\n"
+#else
+  "#define _coord dvec3\n"
+#endif
+  "#endif\n";
+#endif
 
 /* After the definition of the context, struct _Ctx_ */
 #define GPU_FN(type) "static __forceinline__ " type " "
@@ -721,6 +738,48 @@ static uint64_t hash_kernel (const External * externals, const char * kernel,
 /**
 ## Making a kernel */
 
+#if SINGLE_PRECISION
+/* In single precision, qcc adds an `f` to the constants. A constant such as 1e-50, in
+   geometry.h, is not a float, and 0 would be wrong: the code divides by it. Such a
+   kernel calculates in double precision, as on the CPU. The fields and the arguments
+   are still floats. Returns true if there is such a constant, and then removes the `f`
+   of all of them */
+static bool use_double (char * text)
+{
+  bool found = false;
+  for (int pass = 0; pass < 2; pass++) {
+    char * out = text;
+    for (char * p = text; *p; ) {
+      if (isalpha (*p) || *p == '_') {                 /* a name */
+	while (isalnum (*p) || *p == '_')
+	  *out++ = *p++;
+	continue;
+      }
+      if (!isdigit (*p) && !(*p == '.' && isdigit (p[1]))) {
+	*out++ = *p++;
+	continue;
+      }
+      char * end;
+      double a = strtod (p, &end);
+      bool suffix = *end == 'f' || *end == 'F';
+      if (suffix && a != 0. && (fabs (a) < 1.2e-38 || fabs (a) > 3.4e38))
+	found = true;
+      while (p < end)
+	*out++ = *p++;
+      if (suffix) {
+	if (pass == 0 || a == 1e30)       /* nodata is 1e30f, also in the fields */
+	  *out++ = *p;
+	p++;
+      }
+    }
+    *out = '\0';
+    if (!found)
+      return false;
+  }
+  return true;
+}
+#endif
+
 static bool make_kernel (CardKernel * k, const ForeachData * loop,
 			 External * externals, const char * kernel,
 			 const LoopRegion * region)
@@ -801,6 +860,9 @@ static bool make_kernel (CardKernel * k, const ForeachData * loop,
   if (!k->localsize)
     text_add (&t, "  int _unused;\n"), k->localsize = sizeof (int);
   text_add (&t, "};\n%s", kernel_functions);
+#if SINGLE_PRECISION
+  text_add (&t, "%s", kernel_double);
+#endif
   if (k->size + k->localsize > 4000) {
     fprintf (stderr, "%s:%d: CUDA: error: too many arguments\n",
 	     loop->fname, loop->line);
@@ -934,6 +996,14 @@ static bool make_kernel (CardKernel * k, const ForeachData * loop,
 
 #if PRINTKERNEL
   fprintf (stderr, "========= %s:%d\n%s=========\n", loop->fname, loop->line, t.s);
+#endif
+#if SINGLE_PRECISION
+  if (use_double (t.s)) {
+    Text d = {0};
+    text_add (&d, "#define TREE_DOUBLE 1\n%s", t.s);
+    text_free (&t);
+    t = d;
+  }
 #endif
   k->kernel = card_compile (t.s, name);
 #if PRINTKERNELERROR

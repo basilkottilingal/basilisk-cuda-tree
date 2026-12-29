@@ -198,17 +198,29 @@ grid() {
   if [ $f = drop ] || [ $f = heights ]; then
     grep "done on CPU\|kernels launched" own.err
     ! grep "done on CPU" own.err | grep -qv "curvature.h\|fractions.h" || return 1
+    # with floats, only interface_area() may be on the CPU: see use_double()
+    [ $g != cuda/octree ] || ! grep "done on CPU" own.err | grep -qv "fractions.h:554" || return 1
+    # with curvature-card.h, the curvature must be on the card
+    [[ "$*" != *CURVATURE_CARD* ]] || ! grep "done on CPU" own.err | grep -q "curvature" || return 1
   elif [ $f = discharge ]; then      # one of its loops uses a struct
     grep "done on CPU\|kernels launched" own.err
     ! grep "done on CPU" own.err | grep -qv "discharge.h:32" || return 1
-  elif [ $f = vertex ] && [ $g = cuda/octree ]; then   # 1e-50 is not a float
-    grep "done on CPU\|kernels launched" own.err
-    ! grep "done on CPU" own.err | grep -qv "fractions.h:294" || return 1
   else
     cat own.err
     [[ "$*" == *CPU_REFINE* ]] || [[ "$*" == *ARRAY* ]] || ! grep -q "error\|done on CPU" own.err || return 1
   fi
   python3 grid/compare.py $d ref.txt own.txt $tol
+}
+
+# curvature-card.h against curvature.h, in the same program: grid options...
+curvature() {
+  local g=$1; shift
+  cp grid/curvature.c . &&
+  TREE_LIB=$B/lib ./cuda/compile.sh -DPRINTNKERNELS=1 "$@" -grid=$g curvature.c -o own &&
+  { alone ./own > own.txt 2> own.err; local s=$?; grep "cells:\|difference\|not needed\|done on CPU" own.err; } &&
+  [ $s = 0 ] && grep -q "^same" own.txt || return 1
+  # the loops of curvature.h stay on the CPU, those of curvature-card.h must not
+  ! grep "done on CPU" own.err | grep -q "curvature-card.h"
 }
 
 # How many tests are compiled at once: half of the cores, and 1 GB of free memory for each.
@@ -261,6 +273,8 @@ run "refine 3D, walls"        grid refine cpu/octree 3 1e-8 -DWALLS=1
 RB=-DGAUSS_SEIDEL=1
 run "region 2D, CPU"          grid region cpu/quadtree 2 1e-11
 run "boundary 3D, CPU"        grid boundary cpu/octree 3 1e-11
+run "curvature 2D, CPU"       curvature cpu/quadtree
+run "curvature 3D, CPU"       curvature cpu/octree
 run "vertex 3D, CPU"          grid vertex cpu/octree 3 1e-11
 run "heights 2D"              grid heights cpu/quadtree 2 1e-9 -DORDER_FREE=1
 run "heights 2D, walls"       grid heights cpu/quadtree 2 1e-9 -DORDER_FREE=1 -DWALLS=1
@@ -349,6 +363,19 @@ if [ $gpu = 1 ]; then
   run "heights 3D, GPU"          grid heights cuda/double/octree 3 1e-9 -DORDER_FREE=1
   run "heights 3D, GPU, walls"   grid heights cuda/double/octree 3 1e-9 -DORDER_FREE=1 -DWALLS=1
   # few steps in 3D: later Basilisk differs from itself, when changed by 1e-15
+  # constants which are not floats: these kernels calculate in double
+  run "constants 2D, float"      grid constants cuda/quadtree 2 1e-5
+  run "constants 3D, float"      grid constants cuda/octree 3 1e-5
+  run "constants 3D"             grid constants cuda/double/octree 3 1e-11
+  run "drop 3D, float"           grid drop cuda/octree 3 3e-2 -DORDER_FREE=1 -DSTEPS=3 -DCURVATURE_CARD=1 -DTOL=1e-4 -DFIXED_MESH=1
+  # curvature-card.h: all the methods, then a solver
+  run "curvature 2D"             curvature cuda/double/quadtree
+  run "curvature 2D, axi"        curvature cuda/double/quadtree -DAXIS=1
+  run "curvature 3D"             curvature cuda/double/octree
+  run "curvature 2D, float"      curvature cuda/quadtree
+  run "curvature 3D, float"      curvature cuda/octree
+  run "drop 2D, curvature"       grid drop cuda/double/quadtree 2 1e-8 -DORDER_FREE=1 -DWALLS=1 -DREDUCED=1 -DCURVATURE_CARD=1
+  run "drop 3D, curvature"       grid drop cuda/double/octree 3 1e-8 -DORDER_FREE=1 -DSTEPS=3 -DCURVATURE_CARD=1
   run "drop 2D, GPU"             grid drop cuda/double/quadtree 2 1e-8 -DORDER_FREE=1
   run "drop 2D, GPU, walls"      grid drop cuda/double/quadtree 2 1e-8 -DORDER_FREE=1 -DWALLS=1
   run "drop 2D, GPU, reduced"    grid drop cuda/double/quadtree 2 1e-8 -DORDER_FREE=1 -DWALLS=1 -DREDUCED=1

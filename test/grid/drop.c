@@ -19,6 +19,9 @@
 static void propagation_order_free (vector h);
 #endif
 #include "two-phase.h"
+#if CURVATURE_CARD                    /* the curvature on the card */
+# include "curvature-card.h"
+#endif
 #include "tension.h"
 #if RENUMBER
 # define RENUMBERING_STEPS 1
@@ -63,6 +66,12 @@ static void propagation_order_free (vector h)
 # define STEPS 12
 #endif
 
+/* FIXED_MESH: to compare single and double precision. A cell can be refined in only
+   one of them, or be at the interface in only one of them: then the mesh, or the
+   curvature, cannot be compared */
+#ifndef FIXED_MESH
+# define FIXED_MESH 0
+#endif
 #ifndef WALLS
 # define WALLS 0
 #endif
@@ -124,8 +133,10 @@ event acceleration (i++)
 }
 #endif
 
+#if !FIXED_MESH
 event adapt (i++)
   adapt_wavelet ({f, u}, (double[]){1e-3,0.02,0.02,0.02}, MAXLEVEL, 3);
+#endif
 
 event finish (i = STEPS)
 {
@@ -149,7 +160,8 @@ event finish (i = STEPS)
       printf (" %g", z);
 #endif
       printf (" %.15g %.15g %.15g %.15g %.15g", f[], T[], p[],
-	      kappa[] == nodata ? -1000. : kappa[], Y[] == nodata ? -1000. : Y[]);
+	      kappa[] == nodata || FIXED_MESH ? -1000. : kappa[],
+	      Y[] == nodata || FIXED_MESH ? -1000. : Y[]);
       foreach_dimension()
 	printf (" %.15g", u.x[]);
       printf ("\n");

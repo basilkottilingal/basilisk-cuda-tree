@@ -340,6 +340,8 @@ if [ $gpu = 1 ]; then
   run "mixed 3D, lambda"         grid poisson cuda/double/octree 3 1e-9 -DCASE=2
   run "mixed 3D, constants"      grid poisson cuda/double/octree 3 1e-9 -DCASE=3 -DWALLS=1
   run "mixed 2D, changed"        grid poisson cuda/double/quadtree 2 1e-7 -DCASE=4
+  run "mixed 2D, restriction"    grid poisson cuda/double/quadtree 2 1e-9 -DCASE=5
+  run "mixed 3D, restriction"    grid poisson cuda/double/octree 3 1e-9 -DCASE=5
   run "mixed 2D, float, changed" grid poisson cuda/quadtree 2 1e-4 -DCASE=4
   run "mixed 2D, float"          grid poisson cuda/quadtree 2 1e-3 -DCASE=1 -DWALLS=1
   run "mixed 3D, float"          grid poisson cuda/octree 3 1e-4 -DCASE=2 -DWALLS=1

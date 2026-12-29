@@ -15,7 +15,12 @@
 #
 # The libraries are kept in lib/ (or in $TREE_LIB), one for each grid. The name says
 # which, e.g. liboctree-cuda-float.a for cuda/octree. They are made again when a source
-# file has changed. compile.sh also gets them from here. CUDA_ARCH: default sm_86.
+# file has changed. compile.sh also gets them from here. Two choices, after a "clean"
+# if the library exists:
+#
+#   CUDA_ARCH=sm_80     another generation of cards. Default: sm_86
+#   BGHOSTS=1           only one layer of ghost cells gets values. Default: GHOSTS (2).
+#                       Not if the program needs two, e.g. with heights.h or embed.h
 
 GRID      ?= cuda/octree
 HERE      := $(patsubst %/,%,$(dir $(realpath $(lastword $(MAKEFILE_LIST)))))
@@ -39,7 +44,8 @@ NAME  := $(notdir $(GRID))-$(if $(CARD),cuda,cpu)-$(if $(FLOAT),float,double)
 LIB   := $(abspath $(TREE_LIB))/lib$(NAME).a
 OBJ   := $(abspath $(TREE_LIB))/objects/$(NAME)
 
-DEFS  := $(if $(FLOAT),-DSINGLE_PRECISION) -Ddimension=$(DIM)
+LAYERS := $(if $(BGHOSTS),-DBGHOSTS=$(BGHOSTS))
+DEFS   := $(if $(FLOAT),-DSINGLE_PRECISION) $(LAYERS) -Ddimension=$(DIM)
 
 OBJECTS := $(addprefix $(OBJ)/,tree.o family-pool.o nano-vdb.o)
 ifneq ($(CARD),)
@@ -60,13 +66,13 @@ SOURCES := $(wildcard $(addprefix $(HERE)/,*.h *.c *.cu *.cuh)) $(HERE)/Makefile
 MAKEFLAGS += -r
 .PHONY: help lib libs link clean FORCE
 help:
-	@sed -n '2,19s/^# \{0,1\}//p' $(HERE)/Makefile
+	@sed -n '2,24s/^# \{0,1\}//p' $(HERE)/Makefile
 
 # The program is always compiled: make does not know the headers of Basilisk which it
 # uses, nor if GRID or FLAGS are those of the last time. qcc only works from the
 # folder of the program. The library is after LIBS, which may need it
 %: %.c $(LIB) FORCE
-	cd $(dir $<) && $(BASILISK)/qcc -O2 -disable-dimensions $(FLAGS) -I$(HERE) \
+	cd $(dir $<) && $(BASILISK)/qcc -O2 -disable-dimensions $(LAYERS) $(FLAGS) -I$(HERE) \
 	  -grid=$(GRID) $(notdir $<) -o $(abspath $@) $(LIBS) $(LIB) $(CUDALIBS) -lm
 
 lib: $(LIB)

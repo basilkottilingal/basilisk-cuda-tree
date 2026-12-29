@@ -26,15 +26,18 @@ The viscosity has its own solver, which is not changed. */
 
 /**
 Is it a problem that the solver of the card can do? It only knows the usual
-prolongation and restriction of scalars. */
+prolongation and restriction of scalars. In poisson() the correction has those of
+*a*, and the residual those of *res*, or of *b* if there is no *res*. */
 
-static bool poisson_mixed_can (scalar a, bool flux)
+static bool poisson_mixed_can (scalar a, scalar b, scalar * res, bool flux)
 {
 #if EMBED
   return false;
 #else
+  scalar r = res ? res[0] : b;
   return _card_ready && !on_cpu && !flux && a.block <= 1 && depth() > 0 &&
-    a.prolongation == refine_bilinear && a.restriction == restriction_average;
+    a.prolongation == refine_bilinear && a.restriction == restriction_average &&
+    r.restriction == restriction_average;
 #endif
 }
 
@@ -67,7 +70,7 @@ mgstats poisson_mixed (scalar a, scalar b,
   if (lambda.i < 0)
     lambda[] = 0.;
 #if TREE_CARD
-  if (poisson_mixed_can (a, flux != NULL)) {
+  if (poisson_mixed_can (a, b, res, flux != NULL)) {
     restriction ({alpha,lambda});
     struct Poisson p = {a, b, alpha, lambda, tolerance, nrelax, minlevel, res};
     if (!tolerance)

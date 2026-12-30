@@ -1,0 +1,118 @@
+--- a/src/ast/references.c
++++ b/src/ast/references.c
+@@ -327,8 +327,11 @@
+   if (dim.dimension) {
+     if ((*dim.dimension)->sym != sym_VOID) {
+       str_append (references, ",.data=(int[]){");    
+-      for (Ast ** d = dim.dimension; *d; d++)
++      for (Ast ** d = dim.dimension; *d; d++) {
++	if (d != dim.dimension)
++	  str_append (references, ",");
+ 	references = ast_str_append (*d, references);
++      }
+       str_append (references, ",0}");
+     }
+     else if (*(dim.dimension + 1) == NULL) { // a single undefined dimension
+--- a/src/grid/externals.h
++++ b/src/grid/externals.h
+@@ -34,6 +34,17 @@
+   return g->constant && !g->data && external_size (g);
+ }
+ 
++/**
++The number of values, for an array with any number of dimensions. */
++
++static int external_length (const External * g)
++{
++  int len = 1;
++  for (const int * d = g->data; d && *d > 0; d++)
++    len *= *d;
++  return len;
++}
++
+ static bool is_normal_variable (const External * g)
+ {
+   if (g->name[0] == '.') return false;
+@@ -60,7 +71,6 @@
+       g->type == sym_BOOL ||
+       g->type == sym_VEC4) {
+     assert (!g->nd);
+-    assert (!g->data || ((int *)g->data)[1] == 0);
+     return true;
+   }
+   return false;
+--- a/src/grid/gpu/backend.h
++++ b/src/grid/gpu/backend.h
+@@ -1,7 +1,7 @@
+ // fixme: for the moment only 'const int' are considered, this could be generalised
+ #define EXTERNAL_NAME(g) (g)->global == 2 ? "_loc_" : "", (g)->name, (g)->reduct ? "_in_" : ""
+ #if _CUDA
+-  #define IS_KERNEL_PARAMETER(g) (!(g)->global && (!(g)->data || ((int *)(g)->data)[0] == 1))
++  #define IS_KERNEL_PARAMETER(g) (!(g)->global && (!(g)->data || external_length (g) == 1))
+ #else
+   #define IS_KERNEL_PARAMETER(g) false
+ #endif
+--- a/src/grid/gpu/grid.h
++++ b/src/grid/gpu/grid.h
+@@ -1945,6 +1945,17 @@
+   for (const External * g = merged; g; g = g->next) {
+     if (g->global == 2)
+       local = true;
++#if !_CUDA
++    /* fixme: only arrays with one dimension can be uniforms */
++    if (is_external_variable (g) && g->data && ((int *)g->data)[0] &&
++	((int *)g->data)[1]) {
++      if (loop->first)
++	fprintf (stderr,
++		 "%s:%d: GLSL: error: '%s' has more than one dimension\n",
++		 loop->fname, loop->line, g->name);
++      return NULL;
++    }
++#endif
+     if (g->type != sym_SCALAR && g->type != sym_VECTOR && g->type != sym_TENSOR) {
+       if (g->reduct && !strchr ("+mM", g->reduct)) {
+ 	if (loop->first)
+--- a/src/grid/cuda/cuda.c
++++ b/src/grid/cuda/cuda.c
+@@ -370,7 +370,7 @@
+   int nglobals = 0, nlocals = 0;
+   for (const External * g = merged; g; g = g->next)
+     if (is_external_variable (g)) {
+-      int nd = g->data ? ((int *)g->data)[0] : 1;
++      int nd = external_length (g);
+       size_t esize;
+       switch (g->type) {
+       case sym_INT: case sym_LONG:
+--- a/src/grid/hip/hip.c
++++ b/src/grid/hip/hip.c
+@@ -435,7 +435,7 @@
+   int nglobals = 0, nlocals = 0;
+   for (const External * g = merged; g; g = g->next)
+     if (is_external_variable (g)) {
+-      int nd = g->data ? ((int *)g->data)[0] : 1;
++      int nd = external_length (g);
+       size_t esize;
+       switch (g->type) {
+       case sym_INT: case sym_LONG:
+--- a/src/grid/opencl/opencl.c
++++ b/src/grid/opencl/opencl.c
+@@ -383,7 +383,7 @@
+   int nglobals = 0, nlocals = 0;
+   for (const External * g = merged; g; g = g->next)
+     if (is_external_variable (g)) {
+-      int nd = g->data ? ((int *)g->data)[0] : 1;
++      int nd = external_length (g);
+       size_t esize;
+       switch (g->type) {
+       case sym_INT: case sym_LONG:
+--- a/src/grid/metal/metal.c
++++ b/src/grid/metal/metal.c
+@@ -406,7 +406,7 @@
+   int nglobals = 0, nlocals = 0;
+   for (const External * g = merged; g; g = g->next)
+     if (is_external_variable (g)) {
+-      int nd = g->data ? ((int *)g->data)[0] : 1;
++      int nd = external_length (g);
+       size_t esize;
+       switch (g->type) {
+       case sym_INT: case sym_LONG:

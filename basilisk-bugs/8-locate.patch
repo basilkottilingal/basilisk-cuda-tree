@@ -1,0 +1,18 @@
+--- a/src/grid/tree.h
++++ b/src/grid/tree.h
+@@ -1634,12 +1634,12 @@
+     Point point = {0};
+     point.level = l;
+     int n = 1 << point.level;
+-    point.i = (xp - X0)/L0*n + GHOSTS;
++    point.i = floor ((xp - X0)/L0*n) + GHOSTS;
+ #if dimension >= 2
+-    point.j = (yp - Y0)/L0*n + GHOSTS;
++    point.j = floor ((yp - Y0)/L0*n) + GHOSTS;
+ #endif
+ #if dimension >= 3
+-    point.k = (zp - Z0)/L0*n + GHOSTS;
++    point.k = floor ((zp - Z0)/L0*n) + GHOSTS;
+ #endif
+     if (point.i >= 0 && point.i < n + 2*GHOSTS
+ #if dimension >= 2

@@ -1,0 +1,36 @@
+--- a/src/grid/cartesian-common.h
++++ b/src/grid/cartesian-common.h
+@@ -130,6 +130,20 @@
+   if (m > 0) {
+     copy = malloc ((m + 1)*sizeof (External));
+     memcpy (copy, externals, (m + 1)*sizeof (External));
++
++    /**
++    The dimensions of arrays are temporary objects of the calling
++    function, they must also be copied. */
++
++    for (External * i = copy; i->name; i++)
++      if (i->data) {
++	int n = 0;
++	while (((int *)i->data)[n] > 0)
++	  n++;
++	int * dimensions = malloc ((n + 1)*sizeof (int));
++	memcpy (dimensions, i->data, (n + 1)*sizeof (int));
++	i->data = dimensions;
++      }
+   }
+   int ret;
+   khiter_t k = kh_put(PTR, _functions, (long) ptr, &ret);
+@@ -486,7 +500,11 @@
+   free (_attribute); _attribute = NULL;
+   free (_constant); _constant = NULL;
+ #if _GPU
+-  foreach_function (f, free ((void *) f->externals));
++  foreach_function (f, {
++      for (External * i = f->externals; i && i->name; i++)
++	free (i->data);
++      free ((void *) f->externals);
++    });
+   kh_destroy (PTR, _functions); _functions = NULL;
+ #endif
+   free_grid();

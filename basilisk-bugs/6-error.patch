@@ -1,0 +1,14 @@
+--- a/src/qcc.c
++++ b/src/qcc.c
+@@ -472,6 +472,11 @@
+ 				    WTERMSIG (status) == SIGQUIT)))
+ 	exit (1);
+ 
++      // The preprocessor failed: #error, missing file etc.
++      // With -source, the file can be for another system: only print the error
++      if (WEXITSTATUS (status) && !source)
++	exit (WEXITSTATUS (status));
++
+       fout = dopen ("_tmp", "w");
+       fin = dopen (file, "r");
+       char line[1024];

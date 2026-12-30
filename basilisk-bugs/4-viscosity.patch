@@ -1,0 +1,11 @@
+--- a/src/viscosity.h
++++ b/src/viscosity.h
+@@ -149,7 +149,7 @@
+   
+ #if GAUSS_SEIDEL || _GPU
+   vector ua[];
+-  foreach_level (l)
++  foreach_level_or_leaf (l)
+     foreach_dimension()
+       ua.x[] = u.x[];
+   boundary_level ((scalar *){ua}, l);

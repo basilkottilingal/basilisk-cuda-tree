@@ -1,0 +1,12 @@
+--- a/src/common.h
++++ b/src/common.h
+@@ -525,7 +525,8 @@
+   if (display_defaults == NULL)
+     free_solver_func_add (free_display_defaults);
+   char * commands;
+-  if (strcmp (command + strlen(command) - 3, ".gv"))
++  size_t len = strlen (command);
++  if (len < 3 || strcmp (command + len - 3, ".gv"))
+     commands = strdup (command);
+   else {
+     FILE * fp = fopen (command, "r");

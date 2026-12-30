@@ -1,0 +1,12 @@
+--- a/src/ast/translate.c
++++ b/src/ast/translate.c
+@@ -1709,6 +1709,9 @@
+     }
+     if (automatics)
+       str_append (fields, automatics);
++    /* a single statement: ast_parse_expression() only returns the first one */
++    str_prepend (fields, "{");
++    str_append (fields, "}");
+     delete[0] = fields;
+     return fields;
+   }

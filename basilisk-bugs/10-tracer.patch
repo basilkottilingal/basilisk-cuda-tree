@@ -1,0 +1,17 @@
+--- a/src/vof.h
++++ b/src/vof.h
+@@ -83,7 +83,13 @@
+ static void vof_concentration_refine (Point point, scalar s)
+ {
+   scalar f = s.c;
+-  if (cm[] == 0. || (!s.inverse && f[] <= 0.) || (s.inverse && f[] >= 1.))
++
++  /**
++  If there is almost nothing in the cell, what is left of the tracer comes
++  from round-off errors. The ratio *s/f* could then be arbitrarily large. The
++  threshold is that used for the fluxes in *sweep_x()*. */
++  
++  if (cm[] == 0. || (s.inverse ? 1. - f[] : f[]) <= 1e-10)
+     foreach_child()
+       s[] = 0.;
+   else {

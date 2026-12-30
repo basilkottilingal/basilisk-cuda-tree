@@ -331,11 +331,10 @@ static void tree_to_card (void)
   card_fields (datasize/sizeof(real), _size);
 }
 
-/* The same name as in grid/gpu/grid.h: used by dump() */
 typedef enum { GPU_READ, GPU_WRITE } SyncMode;
 
-static void gpu_cpu_sync (scalar * list, SyncMode mode, const char * fname,
-			  int line)
+/* Copies the fields of the list which are used by a loop, if the other side is newer */
+static void sync_fields (scalar * list, SyncMode mode)
 {
   if (_card_ready)
     for (scalar s in list)
@@ -345,6 +344,19 @@ static void gpu_cpu_sync (scalar * list, SyncMode mode, const char * fname,
 	else if (mode == GPU_READ && s.gpu.stored < 0)
 	  field_to_cpu (s), s.gpu.stored = 0;
       }
+}
+
+/* The same name as in grid/gpu/grid.h, for dump(): it copies the fields which it writes
+   in the file, then goes through the tree. This foreach_cell() only reads these fields.
+   So the others are not copied, and all of them stay valid on the card */
+static bool _next_only_reads = false;
+
+static void gpu_cpu_sync (scalar * list, SyncMode mode, const char * fname,
+			  int line)
+{
+  sync_fields (list, mode);
+  const char * name = strrchr (fname, '/');
+  _next_only_reads = mode == GPU_READ && !strcmp (name ? name + 1 : fname, "output.h");
 }
 
 /* For the functions of the card which are not loops, as in poisson-mixed.h. Their
@@ -358,11 +370,13 @@ static void fields_on_card (scalar * list)
       field_to_card (s), s.gpu.stored = 0;
 }
 
-/* Before the traversals of the tree, which can do anything */
+/* Before the traversals of the tree, which can do anything, but for the one of dump() */
 void tree_on_cpu (void)
 {
+  bool only_reads = _next_only_reads;
+  _next_only_reads = false;
   update_cells();
-  if (!_card_ready)
+  if (!_card_ready || only_reads)
     return;
   for (scalar s in baseblock) {
     if (s.gpu.stored < 0)

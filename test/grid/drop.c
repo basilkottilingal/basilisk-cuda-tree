@@ -76,6 +76,12 @@ static void propagation_order_free (vector h)
 # define WALLS 0
 #endif
 
+/* RESTART: the first run stops half-way and writes a snapshot. When the file exists, the
+   run continues from it. The name of the file is the argument of the program */
+#if RESTART
+static const char * snapshot;
+#endif
+
 scalar T[], kappa[], Y[];
 
 #if WALLS
@@ -90,8 +96,11 @@ pf[top]     = dirichlet (0.);
 #define DROP (1. - sq((x - 0.013)/0.31) - sq((y + 0.021 + 0.1*WALLS)/0.23) - \
 	      (dimension > 2)*sq((z - 0.037)/0.27))
 
-int main()
+int main (int argc, char * argv[])
 {
+#if RESTART
+  snapshot = argv[1];
+#endif
 #if !WALLS
   foreach_dimension()
     periodic (right);
@@ -112,6 +121,10 @@ int main()
 
 event init (i = 0)
 {
+#if RESTART
+  if (restore (snapshot))
+    return 0;
+#endif
   for (int l = 0; l < 3; l++) {
     fraction (f, DROP);
     adapt_wavelet ({f}, (double[]){1e-3}, MAXLEVEL, 3);
@@ -136,6 +149,16 @@ event acceleration (i++)
 #if !FIXED_MESH
 event adapt (i++)
   adapt_wavelet ({f, u}, (double[]){1e-3,0.02,0.02,0.02}, MAXLEVEL, 3);
+#endif
+
+#if RESTART
+event stop (i = STEPS/2)
+{
+  if (access (snapshot, F_OK)) {
+    dump (snapshot);
+    return 1;
+  }
+}
 #endif
 
 event finish (i = STEPS)

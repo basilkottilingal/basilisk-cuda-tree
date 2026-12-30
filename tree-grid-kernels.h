@@ -1117,7 +1117,7 @@ static void sync_loop (const ForeachData * loop, const External * externals,
 	  s.gpu.stored = 0;
 	  break;
 	}
-  gpu_cpu_sync (baseblock, mode, loop->fname, loop->line);
+  sync_fields (baseblock, mode);
 }
 
 /* The fields which are read or written, then those of which the kernel only uses an

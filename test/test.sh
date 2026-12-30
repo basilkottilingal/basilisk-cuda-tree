@@ -209,6 +209,34 @@ grid() {
   python3 grid/compare.py $d ref.txt own.txt $tol
 }
 
+# Snapshots: written by Basilisk's grid and by ours, each read by both. All the results
+# must be the same. program (dump or drop) grid dimension tolerance flags
+snapshot() {
+  local f=$1 g=$2 d=$3 tol=$4 rb=-DGAUSS_SEIDEL=1 from by write= read= bad=0; shift 4
+  export TREE_FMAD=0
+  [ $f = dump ] && write=write read=read
+  [[ $g = cpu/* ]] && rb=
+  cp grid/$f.c . &&
+  $BASILISK/qcc -O2 -disable-dimensions $rb "$@" -I./cuda -grid=$(basename $g) $f.c -o ref -lm &&
+  TREE_LIB=$B/lib ./cuda/compile.sh -DPRINTNKERNELS=1 "$@" -grid=$g $f.c -o own || return 1
+  for from in ref own; do
+    alone ./$from $write $from.dump > $from-write.txt 2> err || { head -50 err; return 1; }
+    [ -s $from.dump ] || { echo "$from: no snapshot"; return 1; }
+    for by in ref own; do
+      rm -f copy
+      alone ./$by $read $from.dump copy > $by-$from.txt 2> err || { head -50 err; return 1; }
+      [ -s $by-$from.txt ] || { echo "$by: no result"; return 1; }
+      echo "written by $from, read by $by: $(grep -c . $by-$from.txt) lines"
+      ! grep "error\|done on CPU" err || bad=1
+      # in single precision, the values of the other file are rounded
+      [ $f = drop ] || [[ $by$from$g = ownrefcuda/[qo]* ]] || cmp $from.dump copy || bad=1
+      python3 grid/compare.py $d ref-ref.txt $by-$from.txt $tol || bad=1
+    done
+  done
+  [ $f = drop ] || python3 grid/compare.py $d ref-write.txt own-write.txt $tol || bad=1
+  return $bad
+}
+
 # curvature-card.h against curvature.h, in the same program: grid options...
 curvature() {
   local g=$1; shift
@@ -277,6 +305,8 @@ run "heights 2D"              grid heights cpu/quadtree 2 1e-9 -DORDER_FREE=1
 run "heights 2D, walls"       grid heights cpu/quadtree 2 1e-9 -DORDER_FREE=1 -DWALLS=1
 run "heights 3D, walls"       grid heights cpu/octree 3 1e-9 -DORDER_FREE=1 -DWALLS=1
 run "drop 2D, walls"          grid drop cpu/quadtree 2 1e-8 -DORDER_FREE=1 -DWALLS=1 $RB
+run "dump 2D"                  snapshot dump cpu/quadtree 2 1e-9 -DBGHOSTS=2
+run "dump 3D, walls"           snapshot dump cpu/octree 3 1e-9 -DBGHOSTS=2 -DWALLS=1
 run "drop 2D, reduced"        grid drop cpu/quadtree 2 1e-8 -DORDER_FREE=1 -DWALLS=1 -DREDUCED=1 $RB
 run "drop 3D, walls"          grid drop cpu/octree 3 1e-8 -DORDER_FREE=1 -DWALLS=1 -DSTEPS=2 $RB
 run "grid 3D"                 grid adapt cpu/octree 3 1e-8 -DJACOBI=1
@@ -381,6 +411,19 @@ if [ $gpu = 1 ]; then
   run "curvature 3D, float"      curvature cuda/octree
   run "drop 2D, curvature"       grid drop cuda/double/quadtree 2 1e-8 -DORDER_FREE=1 -DWALLS=1 -DREDUCED=1 -DCURVATURE_CARD=1
   run "drop 3D, curvature"       grid drop cuda/double/octree 3 1e-8 -DORDER_FREE=1 -DSTEPS=3 -DCURVATURE_CARD=1
+  run "dump 2D, GPU"             snapshot dump cuda/double/quadtree 2 1e-9 -DBGHOSTS=2
+  run "dump 2D, GPU, walls"      snapshot dump cuda/double/quadtree 2 1e-9 -DBGHOSTS=2 -DWALLS=1
+  run "dump 3D, GPU"             snapshot dump cuda/double/octree 3 1e-9 -DBGHOSTS=2
+  run "dump 3D, GPU, walls"      snapshot dump cuda/double/octree 3 1e-9 -DBGHOSTS=2 -DWALLS=1
+  # which fields are copied
+  run "dump 2D, copies"          grid dump-copies cuda/double/quadtree 2 1e-12
+  run "dump 3D, copies"          grid dump-copies cuda/double/octree 3 1e-12
+  run "dump 3D, float"           snapshot dump cuda/octree 3 1e-5 -DBGHOSTS=2 -DWALLS=1
+  # a restart, in cases where the last bit decides nothing: with more steps, Basilisk
+  # alone also differs, when its snapshot is changed by 4e-16
+  run "restart 2D, GPU"          snapshot drop cuda/double/quadtree 2 1e-8 -DRESTART=1 -DORDER_FREE=1 -DSTEPS=8 -DCURVATURE_CARD=1
+  run "restart 2D, GPU, walls"   snapshot drop cuda/double/quadtree 2 1e-8 -DRESTART=1 -DORDER_FREE=1 -DSTEPS=4 -DWALLS=1 -DCURVATURE_CARD=1
+  run "restart 3D, GPU"          snapshot drop cuda/double/octree 3 1e-8 -DRESTART=1 -DORDER_FREE=1 -DSTEPS=2 -DCURVATURE_CARD=1
   run "drop 2D, GPU"             grid drop cuda/double/quadtree 2 1e-8 -DORDER_FREE=1
   run "drop 2D, GPU, walls"      grid drop cuda/double/quadtree 2 1e-8 -DORDER_FREE=1 -DWALLS=1
   run "drop 2D, GPU, reduced"    grid drop cuda/double/quadtree 2 1e-8 -DORDER_FREE=1 -DWALLS=1 -DREDUCED=1

@@ -738,15 +738,66 @@ static uint64_t hash_kernel (const External * externals, const char * kernel,
 /**
 ## Making a kernel */
 
+/* qcc writes kernels for GLSL, where a cast is `real (x)`. It does the same for the
+   pointers, which GLSL does not have:
+
+       ((double *)&n)[0] = m.y;        in geometry.h
+       (real *(&n))[0] = m.y;          written by qcc
+       ((real *)(&n))[0] = m.y;        corrected here
+
+   The name of a type, `*` and `(` are always such a cast. */
+static void correct_casts (Text * t)
+{
+  static const char * types[] = {
+    "real", "float", "double", "int", "long", "bool", "coord", "_coord",
+    "scalar", "vector", "tensor", NULL
+  };
+  Text c = {0};
+  const char * start = t->s;                 /* what is not copied yet */
+  for (const char * p = t->s; *p; ) {
+    if (!isalnum (*p) && *p != '_') {
+      p++;
+      continue;
+    }
+    const char * name = p;
+    while (isalnum (*p) || *p == '_')
+      p++;
+    int n = p - name, i = 0;
+    while (types[i] && (strlen (types[i]) != n || strncmp (types[i], name, n)))
+      i++;
+    if (!types[i])
+      continue;
+    const char * end = p, * q = p;           /* end: after the last `*` */
+    while (*q == ' ' || *q == '*')
+      if (*q++ == '*')
+	end = q;
+    if (end > p && *q == '(') {
+      text_add (&c, "%.*s(%.*s)", (int) (name - start), start, (int) (end - name), name);
+      start = p = end;
+    }
+  }
+  if (c.s) {
+    text_add (&c, "%s", start);
+    text_free (t);
+    *t = c;
+  }
+}
+
 #if SINGLE_PRECISION
 /* In single precision, qcc adds an `f` to the constants. A constant such as 1e-50, in
    geometry.h, is not a float, and 0 would be wrong: the code divides by it. Such a
    kernel calculates in double precision, as on the CPU. The fields and the arguments
-   are still floats. Returns true if there is such a constant, and then removes the `f`
-   of all of them */
+   are still floats.
+
+   Also with line_area(), in geometry.h: it divides by the components of the normal, and
+   only takes them as 0 below 1e-10. With floats, a component of 1e-8 can be a rounding
+   error, and the area is then wrong: 0 instead of 0.7.
+
+   Returns true if the kernel must be in double, and then removes the `f` of all the
+   constants */
 static bool use_double (char * text)
 {
-  bool found = false;
+  bool found = strstr (text, " line_area (") != NULL;
   for (int pass = 0; pass < 2; pass++) {
     char * out = text;
     for (char * p = text; *p; ) {
@@ -994,6 +1045,7 @@ static bool make_kernel (CardKernel * k, const ForeachData * loop,
 		g->reduct, g->name, nred++);
   text_add (&t, "}\n");
 
+  correct_casts (&t);
 #if PRINTKERNEL
   fprintf (stderr, "========= %s:%d\n%s=========\n", loop->fname, loop->line, t.s);
 #endif

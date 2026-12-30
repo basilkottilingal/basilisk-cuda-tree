@@ -194,14 +194,11 @@ grid() {
   # TREE_FMAD=0: round as the CPU does. With an interface, the last bit can decide
   TREE_FMAD=0 alone ./own > own.txt 2> own.err || { head -50 own.err; return 1; }
   # all on the card, but for the test of what a kernel cannot do. For the drop, some
-  # loops of curvature.h and fractions.h cannot be kernels, and only those
+  # loops of curvature.h cannot be kernels: with curvature-card.h, all of them are
   if [ $f = drop ] || [ $f = heights ]; then
     grep "done on CPU\|kernels launched" own.err
-    ! grep "done on CPU" own.err | grep -qv "curvature.h\|fractions.h" || return 1
-    # with floats, only interface_area() may be on the CPU: see use_double()
-    [ $g != cuda/octree ] || ! grep "done on CPU" own.err | grep -qv "fractions.h:554" || return 1
-    # with curvature-card.h, the curvature must be on the card
-    [[ "$*" != *CURVATURE_CARD* ]] || ! grep "done on CPU" own.err | grep -q "curvature" || return 1
+    ! grep "done on CPU" own.err | grep -qv "/curvature.h" || return 1
+    [[ "$*" != *CURVATURE_CARD* ]] || ! grep -q "done on CPU" own.err || return 1
   elif [ $f = discharge ]; then      # one of its loops uses a struct
     grep "done on CPU\|kernels launched" own.err
     ! grep "done on CPU" own.err | grep -qv "discharge.h:32" || return 1
@@ -363,6 +360,14 @@ if [ $gpu = 1 ]; then
   run "heights 3D, GPU"          grid heights cuda/double/octree 3 1e-9 -DORDER_FREE=1
   run "heights 3D, GPU, walls"   grid heights cuda/double/octree 3 1e-9 -DORDER_FREE=1 -DWALLS=1
   # few steps in 3D: later Basilisk differs from itself, when changed by 1e-15
+  # line_area() with a normal nearly along an axis: also in double.
+  # In 2D, f stored as a float is enough for a difference of 4e-5
+  run "area 2D, float"           grid area cuda/quadtree 2 1e-4
+  run "area 3D, float"           grid area cuda/octree 3 1e-5
+  # casts of pointers, which qcc does not write correctly, and interface_area()
+  run "casts 2D"                 grid casts cuda/double/quadtree 2 1e-11
+  run "casts 3D"                 grid casts cuda/double/octree 3 1e-11
+  run "casts 3D, float"          grid casts cuda/octree 3 1e-5
   # constants which are not floats: these kernels calculate in double
   run "constants 2D, float"      grid constants cuda/quadtree 2 1e-5
   run "constants 3D, float"      grid constants cuda/octree 3 1e-5

@@ -6,6 +6,8 @@ It is the cell-based tree of Basilisk, not a tree of blocks. Your program does n
 
 It is tested against Basilisk (see [Tests](#tests)), but it is young: compare a short run with `-grid=octree` before you trust a long one.
 
+Written with the help of Claude Opus 5.6 (Anthropic), in Claude Code.
+
 **Speed**, vortex ring with `navier-stokes/centered.h`, adapted at each step, ms per step:
 
 | Leaves | Card, single | Card, double | Basilisk, 8 threads |
@@ -133,12 +135,14 @@ Count the temporary fields too: a two-phase flow with surface tension in 3D has 
 
 | Problem | What to do |
 |---|---|
-| Fields made by `automatic()` are never freed: the memory grows, e.g. with `fraction()` in 3D | Needs a fix in `qcc` (`ast/translate.c`). Used for our tests |
+| Fields made by `automatic()` are never freed: the memory grows, e.g. with `fraction()` in 3D | Apply [this patch](basilisk-bugs/9-automatic.patch) to `qcc`. Used for our tests |
 | `curvature()` and `position()` cannot be kernels | `curvature-card.h`, see above |
-| `f.tracers` can explode when an almost empty cell is refined, on all grids | Needs a fix in `vof.h`. Watch the total amount of the tracer |
+| `f.tracers` can explode when an almost empty cell is refined, on all grids | Try [this patch](basilisk-bugs/10-tracer.patch) of `vof.h`, a possible fix. Watch the total amount of the tracer |
 | `embed.h` and `draw.h` do not compile for GPU grids, also Basilisk's own | Not solved here |
 | Arrays with two dimensions are wrong in kernels: the loop runs on the CPU | Use an array with one dimension |
 | A `#include "grid/..."` in the program wins over `-grid=` | Remove this line |
+
+All the problems found, with a small program and a patch for each, and how to apply them: [basilisk-bugs](basilisk-bugs/README.md).
 
 ## Tests
 
@@ -281,12 +285,19 @@ This only works with the grids of this project. The vortex ring at level 12, wit
 
 | Precision | Reserved | Leaves | Cells | Memory of the card | One step |
 |---|---|---|---|---|---|
-| double | no | 4.4 million | 7.3 million | 2.1 GB | 0.70 s |
-| double | 14 million | 6.1 million | 11.0 million | 3.3 GB | 0.95 s |
-| double | 14 million | 7.5 million | 14.0 million | 4.0 GB | 1.1 s |
-| single | 24 million | 11.9 million | 17.9 million | 3.4 GB | - |
+| double | no | 4.4 million | 7.3 million | 3.2 GB | 0.68 s |
+| double | 14 million | 6.1 million | 11.0 million | 5.1 GB | 1.1 s |
+| double | 14 million | 7.5 million | 14.0 million | 5.2 GB | 1.3 s |
+| single | 24 million | 11.7 million | 18.1 million | 5.0 GB | 0.9 s |
 
-These runs show that such a mesh fits and what it costs. They are short (6 to 12 steps), and their results were not compared with another code. With 16 million places in double, the program stopped once the mesh needed more than that.
+The memory is the highest value seen during the run. `test/memory-limit.sh` runs these cases again, and those of [Memory limits](#memory-limits), one after the other in about 6 minutes. It can also try another size:
+
+```sh
+test/memory-limit.sh                         # all of them
+test/memory-limit.sh double 12 0.0045 14     # level, error, millions of cells reserved
+```
+
+These runs show that such a mesh fits and what it costs. They are short (12 steps), and their results were not compared with another code. With 16 million places in double, the program stopped once the mesh needed more than that.
 
 ### Curvature
 
@@ -327,10 +338,12 @@ All the 218 programs of Basilisk's `src/test/` were compiled for this grid. **No
 | `tree-grid*.h`, `tree-kernel.h`, `tree-card*` | The grid for Basilisk, and the driver of the card |
 | `tree-gpu.cu`, `*.cuh` | Kernels written by hand: boundaries, faces, Poisson, adaptation, renumbering |
 | `test/` | Tests and benchmarks |
+| `basilisk-bugs/` | Problems found in Basilisk, with patches |
 
 ## Tests and benchmarks
 
 - `test/test.sh` compiles in a temporary folder. Nothing is written in `src/`. The programs run one at a time, as two at once can block the card.
 - `test/bench.sh` compares the card with Basilisk on the CPU, and adds the results to `test/bench.txt`. Leave the computer alone meanwhile.
 - `test/long-drops.c` is a long two-phase simulation, about 10 minutes, to look for leaks and drifts. It is not part of `test.sh`.
+- `test/memory-limit.sh` finds how many cells fit on the card, with `test/deep-ring.c`: see [Large meshes](#large-meshes).
 - **Comparing with Basilisk needs care.** Avoid symmetric flows: where a value is zero by symmetry, rounding decides. After 12 steps of the 3D drop, Basilisk also differs from itself if the first velocity is changed by 1e-15.

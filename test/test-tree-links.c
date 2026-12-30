@@ -99,40 +99,54 @@ static void check_neighbors (const TreeIds * t, const TreeLinks * h)
     }
 }
 
-/* Fills all the cells from the leaves with the hyperedges, on the CPU: the
-   same as gpu_boundary() */
-static void apply_edges (const TreeLinks * h, Real * f, const TreeBC * bc)
+/* Fills all the cells from the leaves with the lists of cells to write, on the
+   CPU: the same as gpu_boundary() */
+static void apply_targets (const TreeLinks * h, Real * f, const TreeBC * bc)
 {
-  const HyperEdges * r = &h->edges[TREE_RESTRICTION];
-  const HyperEdges * p = &h->edges[TREE_PROLONGATION];
-  const HyperEdges * b = &h->edges[TREE_BOUNDARY];
   for (int l = TREE_MAX_DEPTH; l >= 0; l--)
-    for (int e = r->start[l]; e < r->start[l + 1]; e++) {
+    for (int i = h->refinedstart[l]; i < h->refinedstart[l + 1]; i++) {
       double sum = 0.;
-      for (int w = 0; w < r->width; w++)
-	for (int c = 0; c < r->run; c++)
-	  sum += f[r->source[w][e] + c];
-      f[r->target[e]] = sum/(r->width*r->run);
+      for (int c = 0; c < TREE_NCHILDREN; c++)
+	sum += f[h->child[h->refined[i]] + c];
+      f[h->refined[i]] = sum/TREE_NCHILDREN;
     }
   for (int l = 0; l <= TREE_MAX_DEPTH; l++) {
-    for (int e = p->start[l]; e < p->start[l + 1]; e++) {
+    for (int i = h->halostart[l]; i < h->halostart[l + 1]; i++) {
+      int id = h->halo[i], o[dimension];
+      for (int d = 0; d < dimension; d++)
+	o[d] = tree_half (id, d) ? 1 : -1; // which half of the parent
       double sum = 0.;
-      for (int w = 0; w < p->width; w++) {
+      for (int w = 0; w < TREE_NCHILDREN; w++) {
 	double weight = 1.;
 	for (int d = 0; d < dimension; d++)
 	  weight *= w & (1 << d) ? 0.25 : 0.75;
-	sum += weight*f[p->source[w][e]];
+	int source = tree_offset (h, tree_parent (h, id), o, w);
+	CHECK (source >= 0 && source < h->n && h->flags[source]);
+	sum += weight*f[source];
       }
-      f[p->target[e]] = sum;
+      f[id] = sum;
     }
-    for (int e = b->start[l]; e < b->start[l + 1]; e++) {
-      double s = f[b->source[0][e]], sum = s;
+    for (int i = h->ghoststart[l]; i < h->ghoststart[l + 1]; i++) {
+      double s = f[h->ghost_source[i]], sum = s;
       for (int side = 0; side < 2*dimension; side++)
-	if (b->side[e] & (1 << side))
+	if (h->ghost_side[i] & (1 << side))
 	  sum += bc[side].a*s + bc[side].b + bc[side].c*L0/(1 << l) - s;
-      f[b->target[e]] = sum;
+      f[h->ghost_target[i]] = sum;
     }
   }
+}
+
+/* A list must have cells of the right level. written: how many times each cell is
+   written by all the lists */
+static void check_written (const TreeLinks * h, const int * list,
+			   const int * start, int n, int * written)
+{
+  CHECK (start[0] == 0 && start[TREE_MAX_DEPTH + 1] == n);
+  for (int l = 0; l <= TREE_MAX_DEPTH; l++)
+    for (int i = start[l]; i < start[l + 1]; i++) {
+      CHECK (tree_level (h, list[i]) == l);
+      written[list[i]]++;
+    }
 }
 
 /* boundary(), then any value where Basilisk leaves `undefined`: reading it stops the
@@ -145,8 +159,8 @@ static void boundary_and_corners (scalar p)
       p[] = 0.;
 }
 
-/* what the edges give must be what Basilisk's boundary() gives */
-static void check_edges (TreeIds * t, const TreeLinks * h, scalar p,
+/* what the lists give must be what Basilisk's boundary() gives */
+static void check_targets (TreeIds * t, const TreeLinks * h, scalar p,
 			 scalar mark, const TreeBC * bc)
 {
   // marks the ghost cells which Basilisk fills
@@ -162,19 +176,11 @@ static void check_edges (TreeIds * t, const TreeLinks * h, scalar p,
   int * written = (int *) calloc (h->n, sizeof (int));
   for (int id = 0; id < h->n; id++) // nothing but the leaves is known
     g[id] = h->flags[id] & TREE_NODE_LEAF ? f[id] : 1e30;
-  apply_edges (h, g, bc);
+  apply_targets (h, g, bc);
 
-  for (int k = 0; k < TREE_FLUX; k++) { // the edges which write cells
-    const HyperEdges * a = &h->edges[k];
-    CHECK (a->start[0] == 0 && a->start[TREE_MAX_DEPTH + 1] == a->n);
-    for (int l = 0; l <= TREE_MAX_DEPTH; l++)
-      for (int e = a->start[l]; e < a->start[l + 1]; e++) {
-	CHECK (tree_level (h, a->target[e]) == l);
-	written[a->target[e]]++;
-	for (int w = 0; w < a->width; w++)
-	  CHECK (a->source[w][e] >= 0 && a->source[w][e] + a->run <= h->n);
-      }
-  }
+  check_written (h, h->refined, h->refinedstart, h->nrefined, written);
+  check_written (h, h->halo, h->halostart, h->nhalo, written);
+  check_written (h, h->ghost_target, h->ghoststart, h->nghost, written);
   double eps = sizeof (Real) == 4 ? 1e-5 : 1e-13;
   long nghost = 0;
   for (int id = 0; id < h->n; id++) {
@@ -184,7 +190,7 @@ static void check_edges (TreeIds * t, const TreeLinks * h, scalar p,
     }
     bool ghost = h->flags[id] & TREE_NODE_IS_BOUNDARY;
     bool leaf = h->flags[id] & TREE_NODE_LEAF;
-    // each cell has one edge, except leaves and ghost cells which are too far.
+    // each cell is written once, except leaves and ghost cells which are too far.
     // Basilisk has no copies of the root: it is the root
     CHECK (ghost ? written[id] <= 1 : written[id] == !leaf);
     if (!ghost || m[id] == 1. || tree_id_is_root_copy (t, id)) {
@@ -193,12 +199,10 @@ static void check_edges (TreeIds * t, const TreeLinks * h, scalar p,
       nghost += ghost;
     }
   }
-  CHECK (h->halo == h->edges[TREE_PROLONGATION].target);
   free (g);
   free (written);
-  printf ("  edges: %d restriction, %d prolongation, %d boundary "
-	  "(%ld used by Basilisk)\n", h->edges[TREE_RESTRICTION].n,
-	  h->edges[TREE_PROLONGATION].n, h->edges[TREE_BOUNDARY].n, nghost);
+  printf ("  cells to write: %d refined, %d halo, %d ghost "
+	  "(%ld used by Basilisk)\n", h->nrefined, h->nhalo, h->nghost, nghost);
 }
 
 /* the indices, through the coordinates given by Basilisk */
@@ -400,18 +404,19 @@ static void check_faces (const TreeIds * t, const TreeLinks * h,
   int nflux = 0;
   double eps = sizeof (Real) == 4 ? 1e-6 : 1e-15;
   for (int a = 0; a < dimension; a++) {
-    const HyperEdges * e = &h->edges[TREE_FLUX + a];
-    CHECK (e->start[0] == 0 && e->start[TREE_MAX_DEPTH + 1] == e->n);
-    for (int i = 0; i < e->n; i++) {
+    for (int i = 0; i < h->ncoarse[a]; i++) {
+      int id = h->coarse[a][i];
       double sum = 0.;
-      for (int w = 0; w < e->width; w++) {
-	CHECK (f[a][e->source[w][i]] != (Real) unset); // it is in the list
-	sum += f[a][e->source[w][i]];
-      }
-      CHECK (f[a][e->target[i]] == (Real) unset); // and this one is not
-      f[a][e->target[i]] = sum/e->width;
+      for (int c = 0; c < TREE_NCHILDREN; c++)
+	if (!tree_half (c, a)) { // the fine faces
+	  Real fine = f[a][h->child[id] + c];
+	  CHECK (fine != (Real) unset); // it is in the list
+	  sum += fine;
+	}
+      CHECK (f[a][id] == (Real) unset); // and this one is not
+      f[a][id] = sum/(TREE_NCHILDREN/2);
     }
-    nflux += e->n;
+    nflux += h->ncoarse[a];
     // all the faces, also those which must not change
     for (int id = 0; id < h->n; id++)
       CHECK (fabs (f[a][id] - (Real) *at_face (t, s[a], id)) <=
@@ -576,7 +581,7 @@ int main (int argc, char * argv[])
     printf ("  links of %d cells: %.1f ms\n", h.n, 1e3*timer_elapsed (tm));
     check_links (&t, &h);
     check_neighbors (&t, &h);
-    check_edges (&t, &h, p, tmp, bc);
+    check_targets (&t, &h, p, tmp, bc);
     check_flags (&t, &h, tmp);
     check_levels (&t, &h, tmp);
     check_coordinates (&t, &h, tmp);

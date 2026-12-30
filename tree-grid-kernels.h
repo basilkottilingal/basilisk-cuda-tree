@@ -1164,8 +1164,8 @@ static LoopResult loop_on_card (ForeachData * loop, const LoopRegion * region,
       range.id = _AT(point,0,0,0), range.n[0] = 1;
   }
   else if (region->side) {                        /* the ghost cells, all levels */
-    const HyperEdges * a = &card_links()->edges[TREE_BOUNDARY];
-    range.list[0] = a->target, range.n[0] = a->n;
+    range.list[0] = card_links()->ghost_target;
+    range.n[0] = card_links()->nghost;
   }
   else if (region->loop == TREE_VERTICES)        /* all the cells, not a list */
     range.n[0] = card_links()->n;

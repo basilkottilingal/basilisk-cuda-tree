@@ -5,7 +5,7 @@ The CPU decides which cells exist, and their ids. It sends the families which
 have changed, a few bytes for each. The card finds all the rest:
 
 * gpu_update_links(): child, parent, level, x, flags and group,
-* gpu_update_lists(): leaves, active, halo, faces and all the hyperedges.
+* gpu_update_lists(): leaves, active, faces and all the cells to write.
 
 The result is the same as with tree_update() then gpu_links_upload(), also the
 order in the lists.
@@ -202,10 +202,10 @@ struct ByLevel {
 };
 
 /* Then all the others, from the cells sorted by level. The rules are those of
-   update_edges() and update_faces() in tree.c */
+   update_targets() and update_faces() in tree.c */
 struct AllLists {
-  enum { LEAVES, ACTIVE, RESTRICTION, PROLONGATION, BOUNDARY,
-         FACES, FLUX = FACES + dimension, N = FLUX + dimension };
+  enum { LEAVES, ACTIVE, REFINED, HALO, BOUNDARY,
+         FACES, COARSE = FACES + dimension, N = COARSE + dimension };
   TreeLinks t;
   const int * order;
 
@@ -218,9 +218,9 @@ struct AllLists {
     if (leaf)
       w = 1u << LEAVES | 1u << ACTIVE;
     else if (refined)
-      w = 1u << ACTIVE | 1u << RESTRICTION;
+      w = 1u << ACTIVE | 1u << REFINED;
     else if (flags & TREE_NODE_IS_HALO)
-      w = 1u << PROLONGATION;
+      w = 1u << HALO;
     else if (tree_mirror (&t, id, &side) >= 0)
       w = 1u << BOUNDARY;
 
@@ -228,7 +228,7 @@ struct AllLists {
       int left = tree_beside (&t, id, d, 0);
       if (left >= 0 && ((flags | t.flags [left]) & TREE_NODE_LEAF))
         w |= 1u << ((refined || tree_is_refined (t.flags [left]) ?
-                     FLUX : FACES) + d);
+                     COARSE : FACES) + d);
     }
     return w;
   }
@@ -240,54 +240,20 @@ struct AllLists {
       t.leaves [e] = id;
     else if (k == ACTIVE)
       t.active [e] = id;
-    else if (k == RESTRICTION) {
-      t.edges [TREE_RESTRICTION].target [e] = id;
-      t.edges [TREE_RESTRICTION].source [0][e] = t.child [id];
-    }
-    else if (k == PROLONGATION) {
-      const HyperEdges & a = t.edges [TREE_PROLONGATION];
-      int o [dimension];
-      for (int d = 0; d < dimension; d++)
-        o [d] = tree_half (id, d) ? 1 : -1;        /* which half of the parent */
-      for (int w = 0; w < TREE_NCHILDREN; w++)
-        a.source [w][e] = tree_offset (&t, tree_parent (&t, id), o, w);
-      a.target [e] = id;
-    }
+    else if (k == REFINED)
+      t.refined [e] = id;
+    else if (k == HALO)
+      t.halo [e] = id;
     else if (k == BOUNDARY) {
-      const HyperEdges & a = t.edges [TREE_BOUNDARY];
-      uint8_t side;
-      a.source [0][e] = tree_mirror (&t, id, &side);
-      a.side [e] = side;
-      a.target [e] = id;
+      t.ghost_source [e] = tree_mirror (&t, id, &t.ghost_side [e]);
+      t.ghost_target [e] = id;
     }
-    else if (k < FLUX)
+    else if (k < COARSE)
       t.faces [k - FACES][e] = id;
-    else {
-      int d = k - FLUX, bit = 1 << (dimension - 1 - d);
-      const HyperEdges & a = t.edges [TREE_FLUX + d];
-      for (int c = 0, w = 0; c < TREE_NCHILDREN; c++)
-        if (!(c & bit))
-          a.source [w++][e] = t.child [id] + c;
-      a.target [e] = id;
-    }
+    else
+      t.coarse [k - COARSE][e] = id;
   }
 };
-
-/* room for the edges of a cache, and where each level starts */
-static void edges_resize (HyperEdges * a, const int * start, int width,
-                          int run, bool side)
-{
-  a->n = start [TREE_MAX_DEPTH + 1], a->width = width, a->run = run;
-  memcpy (a->start, start, sizeof (a->start));
-  if (a->n <= a->max && a->target)
-    return;
-  a->max = a->n + a->n/4 + 1;
-  renew (&a->target, a->max);
-  for (int w = 0; w < width; w++)
-    renew (&a->source [w], a->max);
-  if (side)
-    renew (&a->side, a->max);
-}
 
 /* Rebuilds the lists of d, from its links and flags */
 static void gpu_update_lists (TreeLinks * d)
@@ -316,20 +282,16 @@ static void gpu_update_lists (TreeLinks * d)
   d->nactive = starts [AllLists::ACTIVE][s.n];
   memcpy (d->leafstart, starts [AllLists::LEAVES], size);
   memcpy (d->activestart, starts [AllLists::ACTIVE], size);
-  edges_resize (&d->edges [TREE_RESTRICTION], starts [AllLists::RESTRICTION],
-                1, TREE_NCHILDREN, false);
-  edges_resize (&d->edges [TREE_PROLONGATION], starts [AllLists::PROLONGATION],
-                TREE_NCHILDREN, 1, false);
-  edges_resize (&d->edges [TREE_BOUNDARY], starts [AllLists::BOUNDARY],
-                1, 1, true);
+  memcpy (d->refinedstart, starts [AllLists::REFINED], size);
+  memcpy (d->halostart, starts [AllLists::HALO], size);
+  memcpy (d->ghoststart, starts [AllLists::BOUNDARY], size);
+  int ncoarse [dimension];
   for (int a = 0; a < dimension; a++) {
     d->nfaces [a] = starts [AllLists::FACES + a][s.n];
-    edges_resize (&d->edges [TREE_FLUX + a], starts [AllLists::FLUX + a],
-                  TREE_NCHILDREN/2, 1, false);
+    ncoarse [a] = starts [AllLists::COARSE + a][s.n];
   }
-  d->halo = d->edges [TREE_PROLONGATION].target;
-  d->nhalo = d->edges [TREE_PROLONGATION].n;
-  memcpy (d->halostart, starts [AllLists::PROLONGATION], size);
+  targets_resize (d, d->refinedstart [s.n], d->halostart [s.n],
+                  d->ghoststart [s.n], ncoarse);
 
   lists.t = *d;                         /* with the new arrays */
   write_lists (lists, s);

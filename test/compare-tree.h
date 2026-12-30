@@ -15,28 +15,21 @@ static long checks = 0, failures = 0;
 static const int * map;
 #define MAP(id) ((id) < 0 ? -1 : map[id])
 
-static void check_edges (const HyperEdges * a, const HyperEdges * b,
-			 const TreeLinks * h, int kind, int * where)
+/* the ghost cells, with what is known for each */
+static void check_ghosts (const TreeLinks * a, const TreeLinks * b, int * where)
 {
-  CHECK (a->n == b->n && a->width == b->width && a->run == b->run);
-  CHECK (!memcmp (a->start, b->start, sizeof (a->start)));
-  for (int e = 0; e < b->n; e++)
-    where[b->target[e]] = e;
-  for (int l = 0; l <= TREE_MAX_DEPTH; l++)
-    for (int e = a->start[l]; e < a->start[l + 1]; e++) {
-      CHECK (tree_level (h, a->target[e]) == l);
-      int r = where[MAP (a->target[e])];
-      CHECK (r >= 0);
-      if (r < 0)
-	continue;
-      where[MAP (a->target[e])] = -1; // only once
-      for (int w = 0; w < a->width; w++)
-	CHECK (MAP (a->source[w][e]) == b->source[w][r]);
-      if (kind == TREE_BOUNDARY)
-	CHECK (a->side[e] == b->side[r]);
-    }
-  for (int e = 0; e < b->n; e++)
-    where[b->target[e]] = -1;
+  for (int i = 0; i < b->nghost; i++)
+    where[b->ghost_target[i]] = i;
+  for (int i = 0; i < a->nghost; i++) {
+    int r = where[MAP (a->ghost_target[i])];
+    CHECK (r >= 0);
+    if (r < 0)
+      continue;
+    CHECK (MAP (a->ghost_source[i]) == b->ghost_source[r]);
+    CHECK (a->ghost_side[i] == b->ghost_side[r]);
+  }
+  for (int i = 0; i < b->nghost; i++)
+    where[b->ghost_target[i]] = -1;
 }
 
 /* a list by level: the same cells for each level */
@@ -120,11 +113,17 @@ static void compare (void * our, const TreeIds * t, const TreeLinks * b)
 	      b->active, b->activestart, b->nactive, where);
   check_list (a->halo, a->halostart, a->nhalo,
 	      b->halo, b->halostart, b->nhalo, where);
-  for (int d = 0; d < dimension; d++)
+  check_list (a->refined, a->refinedstart, a->nrefined,
+	      b->refined, b->refinedstart, b->nrefined, where);
+  check_list (a->ghost_target, a->ghoststart, a->nghost,
+	      b->ghost_target, b->ghoststart, b->nghost, where);
+  check_ghosts (a, b, where);
+  for (int d = 0; d < dimension; d++) {
     check_list (a->faces[d], NULL, a->nfaces[d],
 		b->faces[d], NULL, b->nfaces[d], where);
-  for (int k = 0; k < TREE_NEDGES; k++)
-    check_edges (&a->edges[k], &b->edges[k], a, k, where);
+    check_list (a->coarse[d], NULL, a->ncoarse[d],
+		b->coarse[d], NULL, b->ncoarse[d], where);
+  }
   CHECK (our_check (our) == 0);
   CHECK (our_iterators (our) == 0);
   free (m);

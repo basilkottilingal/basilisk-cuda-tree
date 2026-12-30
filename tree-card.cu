@@ -89,11 +89,10 @@ of the program. */
 __global__ void decisions_kernel (TreeLinks t, const Real * f, int maxlevel,
                                   uint16_t * decisions)
 {
-  const HyperEdges & a = t.edges [TREE_RESTRICTION];
   int i = blockIdx.x*blockDim.x + threadIdx.x;
-  if (i >= a.n)
+  if (i >= t.nrefined)
     return;
-  int first = a.source [0][i], level = tree_level (&t, first);
+  int first = t.child [t.refined [i]], level = tree_level (&t, first);
   unsigned word = 0;
   for (int c = 0; c < TREE_NCHILDREN; c++) {
     int decision = (int) f [first + c];
@@ -111,7 +110,7 @@ __global__ void decisions_kernel (TreeLinks t, const Real * f, int maxlevel,
 
 int card_decisions (Tree * t, int s, int maxlevel)
 {
-  int n = _card.links.edges [TREE_RESTRICTION].n, nfamily = decisions_new (t);
+  int n = _card.links.nrefined, nfamily = decisions_new (t);
   if (n > 0)
     decisions_kernel<<<BLOCKS (n), THREADS>>> (_card.links,
                                                _card.data + s*_card.size,

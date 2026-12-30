@@ -106,14 +106,12 @@ static TreeLinks renumber (const TreeLinks * h, const Ids & to)
   }
   g.leaves = map_list (h->leaves, to, h->nleaves);
   g.active = map_list (h->active, to, h->nactive);
-  for (int k = 0; k < TREE_NEDGES; k++) {
-    HyperEdges & a = g.edges [k];
-    a.target = map_list (h->edges [k].target, to, a.n);
-    a.max = a.n;
-    for (int w = 0; w < a.width; w++)
-      a.source [w] = map_list (h->edges [k].source [w], to, a.n);
-  }
-  g.halo = g.edges [TREE_PROLONGATION].target;
+  g.refined = map_list (h->refined, to, h->nrefined);
+  g.halo = map_list (h->halo, to, h->nhalo);
+  g.ghost_target = map_list (h->ghost_target, to, h->nghost);
+  g.ghost_source = map_list (h->ghost_source, to, h->nghost);
+  for (int i = 0; i < dimension; i++)
+    g.coarse [i] = map_list (h->coarse [i], to, h->ncoarse [i]);
   return g;
 }
 
@@ -125,11 +123,10 @@ static void free_links (TreeLinks * g)
     free (g->x [i]), free (g->faces [i]);
   for (int i = 0; i < TREE_NGROUPS; i++)
     free (g->group [i]);
-  for (int k = 0; k < TREE_NEDGES; k++) {
-    free (g->edges [k].target);
-    for (int w = 0; w < g->edges [k].width; w++)
-      free (g->edges [k].source [w]);
-  }
+  free (g->refined), free (g->halo);
+  free (g->ghost_target), free (g->ghost_source);
+  for (int i = 0; i < dimension; i++)
+    free (g->coarse [i]);
 }
 
 /* new ids from a list of families, given by their first cell. The families
@@ -390,17 +387,15 @@ int main (int argc, char * argv [])
   download (z.active, dz.active, z.nactive);
   for (int i = 0; i < dimension; i++)
     download (z.faces [i], dz.faces [i], z.nfaces [i]);
-  for (int k = 0; k < TREE_NEDGES; k++) {
-    download (z.edges [k].target, dz.edges [k].target, z.edges [k].n);
-    for (int w = 0; w < z.edges [k].width; w++)
-      download (z.edges [k].source [w], dz.edges [k].source [w],
-                z.edges [k].n);
-    if (z.edges [k].side) {
-      z.edges [k].side = (uint8_t *) malloc (z.edges [k].n + 1);
-      CUDA (cudaMemcpy (z.edges [k].side, dz.edges [k].side, z.edges [k].n,
-                        cudaMemcpyDeviceToHost));
-    }
-  }
+  download (z.refined, dz.refined, z.nrefined);
+  download (z.halo, dz.halo, z.nhalo);
+  download (z.ghost_target, dz.ghost_target, z.nghost);
+  download (z.ghost_source, dz.ghost_source, z.nghost);
+  for (int i = 0; i < dimension; i++)
+    download (z.coarse [i], dz.coarse [i], z.ncoarse [i]);
+  z.ghost_side = (uint8_t *) malloc (z.nghost + 1);
+  CUDA (cudaMemcpy (z.ghost_side, dz.ghost_side, z.nghost,
+                    cudaMemcpyDeviceToHost));
   gpu_links_free (&dz);
   Ids mix (z.n);
   for (int i = 0; i < z.n; i++)

@@ -320,14 +320,6 @@ int tree_bghosts (void)
   return BGHOSTS;
 }
 
-static void edges_free (HyperEdges * a)
-{
-  free (a->target);
-  for (int w = 0; w < TREE_NCHILDREN; w++)
-    free (a->source [w]);
-  free (a->side);
-}
-
 void tree_free (Tree * t)
 {
   if (!t)
@@ -338,9 +330,12 @@ void tree_free (Tree * t)
   free (h->leaves);
   free (h->active);
   for (int d = 0; d < dimension; d++)
-    free (h->faces [d]);
-  for (int k = 0; k < TREE_NEDGES; k++)  /* this frees h->halo */
-    edges_free (&h->edges [k]);
+    free (h->faces [d]), free (h->coarse [d]);
+  free (h->refined);
+  free (h->halo);
+  free (h->ghost_target);
+  free (h->ghost_source);
+  free (h->ghost_side);
   free (t->order);
   free (t);
 }
@@ -415,21 +410,17 @@ static void sort_by_level (Tree * t, int * start)
       t->order [next [tree_level (h, id)]++] = id;
 }
 
-/* empties a cache, with room for n edges */
-static void edges_init (HyperEdges * a, int n, int width, int run, int side)
+/* room for n entries: the old ones are lost */
+static void at_least (int ** p, int * max, int n)
 {
-  a->n = 0, a->width = width, a->run = run;
-  if (n <= a->max && a->target)
-    return;
-  a->max = n + n/4;
-  a->target = (int *) renew (a->target, a->max, sizeof (int));
-  for (int w = 0; w < width; w++)
-    a->source [w] = (int *) renew (a->source [w], a->max, sizeof (int));
-  if (side)
-    a->side = (uint8_t *) renew (a->side, a->max, sizeof (uint8_t));
+  if (n > *max || !*p) {
+    *max = n + n/4;
+    *p = (int *) renew (*p, *max, sizeof (int));
+  }
 }
 
-static void update_edges (Tree * t, const int * start)
+/* The refined, halo and ghost cells */
+static void update_targets (Tree * t, const int * start)
 {
   TreeLinks * h = &t->links;
   int nhalo = 0, nghost = 0, n = start [TREE_MAX_DEPTH + 1];
@@ -437,47 +428,40 @@ static void update_edges (Tree * t, const int * start)
     nhalo += (h->flags [t->order [i]] & TREE_NODE_IS_HALO) != 0;
     nghost += (h->flags [t->order [i]] & TREE_NODE_IS_BOUNDARY) != 0;
   }
-  HyperEdges * r = &h->edges [TREE_RESTRICTION];
-  HyperEdges * p = &h->edges [TREE_PROLONGATION];
-  HyperEdges * b = &h->edges [TREE_BOUNDARY];
-  edges_init (r, h->nactive - h->nleaves, 1, TREE_NCHILDREN, 0);
-  edges_init (p, nhalo, TREE_NCHILDREN, 1, 0);
-  edges_init (b, nghost, 1, 1, 1);
+  at_least (&h->refined, &h->maxrefined, h->nactive - h->nleaves);
+  at_least (&h->halo, &h->maxhalo, nhalo);
+  if (nghost > h->maxghost || !h->ghost_target) {
+    int max = h->maxghost = nghost + nghost/4;
+    h->ghost_target = (int *) renew (h->ghost_target, max, sizeof (int));
+    h->ghost_source = (int *) renew (h->ghost_source, max, sizeof (int));
+    h->ghost_side = (uint8_t *) renew (h->ghost_side, max, sizeof (uint8_t));
+  }
 
+  h->nrefined = h->nhalo = h->nghost = 0;
   for (int l = 0; l <= TREE_MAX_DEPTH; l++) {
-    r->start [l] = r->n, p->start [l] = p->n, b->start [l] = b->n;
+    h->refinedstart [l] = h->nrefined;
+    h->halostart [l] = h->nhalo;
+    h->ghoststart [l] = h->nghost;
     for (int i = start [l]; i < start [l + 1]; i++) {
       int id = t->order [i];
       if (h->flags [id] & TREE_NODE_IS_BOUNDARY) {
         uint8_t side;
         int source = tree_mirror (h, id, &side);
         if (source >= 0) {   /* the others are too far: they are never used */
-          b->target [b->n] = id;
-          b->source [0][b->n] = source;
-          b->side [b->n++] = side;
+          h->ghost_target [h->nghost] = id;
+          h->ghost_source [h->nghost] = source;
+          h->ghost_side [h->nghost++] = side;
         }
       }
-      else if (h->flags [id] & TREE_NODE_IS_HALO) {
-        int o [dimension];
-        for (int d = 0; d < dimension; d++)
-          o [d] = tree_half (id, d) ? 1 : -1;     /* which half of the parent */
-        for (int w = 0; w < TREE_NCHILDREN; w++)
-          p->source [w][p->n] = tree_offset (h, tree_parent (h, id), o, w);
-        p->target [p->n++] = id;
-      }
-      else if (!(h->flags [id] & TREE_NODE_LEAF)) {
-        r->target [r->n] = id;
-        r->source [0][r->n++] = h->child [id];
-      }
+      else if (h->flags [id] & TREE_NODE_IS_HALO)
+        h->halo [h->nhalo++] = id;
+      else if (!(h->flags [id] & TREE_NODE_LEAF))
+        h->refined [h->nrefined++] = id;
     }
   }
-  r->start [TREE_MAX_DEPTH + 1] = r->n;
-  p->start [TREE_MAX_DEPTH + 1] = p->n;
-  b->start [TREE_MAX_DEPTH + 1] = b->n;
-
-  h->halo = p->target;                   /* the same list, not a copy */
-  h->nhalo = p->n;
-  memcpy (h->halostart, p->start, sizeof (p->start));
+  h->refinedstart [TREE_MAX_DEPTH + 1] = h->nrefined;
+  h->halostart [TREE_MAX_DEPTH + 1] = h->nhalo;
+  h->ghoststart [TREE_MAX_DEPTH + 1] = h->nghost;
 }
 
 /* The faces of the leaves, and the coarse faces which are replaced by finer
@@ -485,36 +469,25 @@ static void update_edges (Tree * t, const int * start)
 static void update_faces (Tree * t, const int * start)
 {
   TreeLinks * h = &t->links;
-  for (int d = 0; d < dimension; d++) {
-    HyperEdges * a = &h->edges [TREE_FLUX + d];
-    int ncoarse = 0, bit = 1 << (dimension - 1 - d);   /* of the child */
+  for (int d = 0; d < dimension; d++)
     for (int pass = 0; pass < 2; pass++) {             /* counts, then fills */
       if (pass)
-        edges_init (a, ncoarse, TREE_NCHILDREN/2, 1, 0);
-      h->nfaces [d] = 0;
-      for (int l = 0; l <= TREE_MAX_DEPTH; l++) {
-        a->start [l] = a->n;
-        for (int i = start [l]; i < start [l + 1]; i++) {
-          int id = t->order [i], left = tree_beside (h, id, d, 0);
-          if (left < 0 ||
-              !((h->flags [id] | h->flags [left]) & TREE_NODE_LEAF))
-            continue;
-          if (!tree_is_refined (h->flags [id]) &&
-              !tree_is_refined (h->flags [left]))
-            h->faces [d][h->nfaces [d]++] = id;
-          else if (!pass)
-            ncoarse++;
-          else {
-            for (int c = 0, w = 0; c < TREE_NCHILDREN; c++)
-              if (!(c & bit))
-                a->source [w++][a->n] = h->child [id] + c;
-            a->target [a->n++] = id;
-          }
+        at_least (&h->coarse [d], &h->maxcoarse [d], h->ncoarse [d]);
+      h->nfaces [d] = h->ncoarse [d] = 0;
+      for (int i = 0; i < start [TREE_MAX_DEPTH + 1]; i++) {
+        int id = t->order [i], left = tree_beside (h, id, d, 0);
+        if (left < 0 || !((h->flags [id] | h->flags [left]) & TREE_NODE_LEAF))
+          continue;
+        if (!tree_is_refined (h->flags [id]) &&
+            !tree_is_refined (h->flags [left]))
+          h->faces [d][h->nfaces [d]++] = id;
+        else {
+          if (pass)
+            h->coarse [d][h->ncoarse [d]] = id;
+          h->ncoarse [d]++;
         }
       }
     }
-    a->start [TREE_MAX_DEPTH + 1] = a->n;
-  }
 }
 
 void tree_update (Tree * t)
@@ -543,7 +516,7 @@ void tree_update (Tree * t)
   h->leafstart [TREE_MAX_DEPTH + 1] = h->nleaves;
   h->activestart [TREE_MAX_DEPTH + 1] = h->nactive;
 
-  update_edges (t, start);
+  update_targets (t, start);
   update_faces (t, start);
   t->dirty = 0;
 }
@@ -640,32 +613,28 @@ void tree_scalar_free (Tree * t, int s)
   family_detach (t->pool, t->data [s]);
 }
 
-/* bilinear interpolation between the parent of a cell and its neighbours, as
-   bilinear() in Basilisk */
-static double bilinear (const Real * a, const int * source)
+/* bilinear interpolation in child c of a cell, from this cell and its
+   neighbours, as bilinear() in Basilisk */
+static double bilinear (const TreeLinks * h, const Real * a, int id, int c)
 {
+  int o [dimension];
+  for (int d = 0; d < dimension; d++)
+    o [d] = tree_half (c, d) ? 1 : -1;
   double sum = 0;
   for (int w = 0; w < TREE_NCHILDREN; w++) {
     double weight = 1;
     for (int d = 0; d < dimension; d++)
       weight *= w & (1 << d) ? 0.25 : 0.75;
-    sum += weight*a [source [w]];
+    sum += weight*a [tree_offset (h, id, o, w)];
   }
   return sum;
 }
 
 void tree_refine_bilinear (Tree * t, int id, int s)
 {
-  const TreeLinks * h = &t->links;
   Real * a = t->data [s];
-  for (int c = 0; c < TREE_NCHILDREN; c++) {
-    int o [dimension], source [TREE_NCHILDREN];
-    for (int d = 0; d < dimension; d++)
-      o [d] = (c >> (dimension - 1 - d)) & 1 ? 1 : -1;
-    for (int w = 0; w < TREE_NCHILDREN; w++)
-      source [w] = tree_offset (h, id, o, w);
-    a [h->child [id] + c] = bilinear (a, source);
-  }
+  for (int c = 0; c < TREE_NCHILDREN; c++)
+    a [t->links.child [id] + c] = bilinear (&t->links, a, id, c);
 }
 
 void tree_refine_injection (Tree * t, int id, int s)
@@ -688,26 +657,21 @@ void tree_boundary (Tree * t, int s, const TreeBC * bc, double L0)
 {
   tree_update (t);
   const TreeLinks * h = &t->links;
-  const HyperEdges * r = &h->edges [TREE_RESTRICTION];
-  const HyperEdges * p = &h->edges [TREE_PROLONGATION];
-  const HyperEdges * b = &h->edges [TREE_BOUNDARY];
   Real * a = t->data [s];
   for (int l = TREE_MAX_DEPTH; l >= 0; l--)
-    for (int e = r->start [l]; e < r->start [l + 1]; e++)
-      tree_coarsen_average (t, r->target [e], s);
+    for (int i = h->refinedstart [l]; i < h->refinedstart [l + 1]; i++)
+      tree_coarsen_average (t, h->refined [i], s);
   for (int l = 0; l <= TREE_MAX_DEPTH; l++) {
-    for (int e = p->start [l]; e < p->start [l + 1]; e++) {
-      int source [TREE_NCHILDREN];
-      for (int w = 0; w < TREE_NCHILDREN; w++)
-        source [w] = p->source [w][e];
-      a [p->target [e]] = bilinear (a, source);
+    for (int i = h->halostart [l]; i < h->halostart [l + 1]; i++) {
+      int id = h->halo [i];
+      a [id] = bilinear (h, a, tree_parent (h, id), id & (TREE_NCHILDREN - 1));
     }
-    for (int e = b->start [l]; e < b->start [l + 1]; e++) {
-      double v = a [b->source [0][e]], sum = v;
-      for (int i = 0; i < 2*dimension; i++)
-        if (b->side [e] & (1 << i))
-          sum += bc [i].a*v + bc [i].b + bc [i].c*L0/(1 << l) - v;
-      a [b->target [e]] = sum;
+    for (int i = h->ghoststart [l]; i < h->ghoststart [l + 1]; i++) {
+      double v = a [h->ghost_source [i]], sum = v;
+      for (int b = 0; b < 2*dimension; b++)
+        if (h->ghost_side [i] & (1 << b))
+          sum += bc [b].a*v + bc [b].b + bc [b].c*L0/(1 << l) - v;
+      a [h->ghost_target [i]] = sum;
     }
   }
 }

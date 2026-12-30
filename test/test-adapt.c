@@ -56,9 +56,8 @@ static void check_one (void * our, void * card, int field)
   for (int id = 0; id < a->n; id++)
     if (a->flags[id] && !(a->flags[id] & TREE_NODE_IS_BOUNDARY))
       CHECK (g[id] == 1.);
-  const HyperEdges * b = &a->edges[TREE_BOUNDARY];
-  for (int e = 0; e < b->n; e++)
-    CHECK (g[b->target[e]] == 1.);
+  for (int i = 0; i < a->nghost; i++)
+    CHECK (g[a->ghost_target[i]] == 1.);
   free (g);
 }
 

@@ -97,11 +97,9 @@ int our_links_differ (void * card)
   tree_update (c->t);
   const TreeLinks * h = &c->t->links;
   if (d->n != h->n || d->nleaves != h->nleaves || d->nactive != h->nactive ||
-      d->nhalo != h->nhalo ||
       memcmp (d->start, h->start, sizeof (h->start)) ||
       memcmp (d->leafstart, h->leafstart, sizeof (h->leafstart)) ||
-      memcmp (d->activestart, h->activestart, sizeof (h->activestart)) ||
-      memcmp (d->halostart, h->halostart, sizeof (h->halostart))) {
+      memcmp (d->activestart, h->activestart, sizeof (h->activestart))) {
     printf ("  the lists do not have the same length\n");
     return 1;
   }
@@ -118,12 +116,10 @@ int our_links_differ (void * card)
                         TREE_NCHILDREN);
   bad += differ (d->leaves, h->leaves, h->nleaves);
   bad += differ (d->active, h->active, h->nactive);
-  bad += differ (d->halo, h->halo, h->nhalo);
   for (int i = 0; i < dimension; i++)
     bad += d->nfaces [i] != h->nfaces [i] ||
       differ (d->faces [i], h->faces [i], h->nfaces [i]);
-  for (int i = 0; i < TREE_NEDGES; i++)
-    bad += edges_differ (&d->edges [i], &h->edges [i]);
+  bad += targets_differ (d, h);
   return bad;
 }
 

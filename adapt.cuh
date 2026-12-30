@@ -122,11 +122,10 @@ struct WaveletFields {
 __global__ void wavelet (TreeLinks t, WaveletFields w, int maxlevel,
                          int minlevel, uint16_t * decisions)
 {
-  const HyperEdges & a = t.edges [TREE_RESTRICTION];
   int i = blockIdx.x*blockDim.x + threadIdx.x;
-  if (i >= a.n)
+  if (i >= t.nrefined)
     return;
-  int id = a.target [i], first = a.source [0][i], level = tree_level (&t, first);
+  int id = t.refined [i], first = t.child [id], level = tree_level (&t, first);
   unsigned coarse = 0, just = 0, fine = 0;
 
   for (int c = 0; c < TREE_NCHILDREN; c++) {
@@ -369,7 +368,7 @@ static AdaptStats adapt_wavelet (Tree * t, TreeLinks * d,
   /* 1. error */
   for (TreeField * f : list)
     gpu_boundary (d, f->s, f->bc, L0);
-  int nrefined = d->edges [TREE_RESTRICTION].n;
+  int nrefined = d->nrefined;
   if (nrefined == 0)                /* only level 0: no error can be computed */
     return st;
   int nfamily = decisions_new (t);

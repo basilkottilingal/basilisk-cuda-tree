@@ -8,30 +8,29 @@
 #include "gpu-common.cuh"
 #include "tree-links.h"
 
-static void upload_edges (HyperEdges * d, const HyperEdges * h)
-{
-  if (h->n > d->max) {
-    d->max = h->max;
-    renew (&d->target, d->max);
-    for (int w = 0; w < h->width; w++)
-      renew (&d->source [w], d->max);
-    if (h->side)
-      renew (&d->side, d->max);
-  }
-  d->n = h->n;
-  d->width = h->width;
-  d->run = h->run;
-  memcpy (d->start, h->start, sizeof (h->start));
-  upload (d->target, h->target, h->n);
-  for (int w = 0; w < h->width; w++)
-    upload (d->source [w], h->source [w], h->n);
-  if (h->side)
-    upload (d->side, h->side, h->n);
-}
-
 static int ngroups (const TreeLinks * t)
 {
   return t->n/TREE_NCHILDREN;
+}
+
+/* The lengths of the lists of cells to write, and room for them. They are much
+   shorter than d->max: each one has its own size */
+static void targets_resize (TreeLinks * d, int nrefined, int nhalo, int nghost,
+                            const int * ncoarse)
+{
+  d->nrefined = nrefined, d->nhalo = nhalo, d->nghost = nghost;
+  at_least (&d->refined, &d->maxrefined, nrefined);
+  at_least (&d->halo, &d->maxhalo, nhalo);
+  if (nghost > d->maxghost) {
+    d->maxghost = nghost + nghost/4;
+    renew (&d->ghost_target, d->maxghost);
+    renew (&d->ghost_source, d->maxghost);
+    renew (&d->ghost_side, d->maxghost);
+  }
+  for (int i = 0; i < dimension; i++) {
+    d->ncoarse [i] = ncoarse [i];
+    at_least (&d->coarse [i], &d->maxcoarse [i], ncoarse [i]);
+  }
 }
 
 void gpu_links_upload (TreeLinks * d, const TreeLinks * h)
@@ -54,10 +53,11 @@ void gpu_links_upload (TreeLinks * d, const TreeLinks * h)
   d->periodic = h->periodic;
   d->nleaves = h->nleaves;
   d->nactive = h->nactive;
-  d->nhalo = h->nhalo;
   for (int l = 0; l < TREE_MAX_DEPTH + 2; l++) {
     d->start [l] = h->start [l];
+    d->refinedstart [l] = h->refinedstart [l];
     d->halostart [l] = h->halostart [l];
+    d->ghoststart [l] = h->ghoststart [l];
     d->leafstart [l] = h->leafstart [l];
     d->activestart [l] = h->activestart [l];
   }
@@ -73,9 +73,14 @@ void gpu_links_upload (TreeLinks * d, const TreeLinks * h)
     upload (d->group [i], h->group [i], ngroups (h));
   upload (d->leaves, h->leaves, h->nleaves);
   upload (d->active, h->active, h->nactive);
-  for (int i = 0; i < TREE_NEDGES; i++)
-    upload_edges (&d->edges [i], &h->edges [i]);
-  d->halo = d->edges [TREE_PROLONGATION].target;
+  targets_resize (d, h->nrefined, h->nhalo, h->nghost, h->ncoarse);
+  upload (d->refined, h->refined, h->nrefined);
+  upload (d->halo, h->halo, h->nhalo);
+  upload (d->ghost_target, h->ghost_target, h->nghost);
+  upload (d->ghost_source, h->ghost_source, h->nghost);
+  upload (d->ghost_side, h->ghost_side, h->nghost);
+  for (int i = 0; i < dimension; i++)
+    upload (d->coarse [i], h->coarse [i], h->ncoarse [i]);
   upload (d->flags, h->flags, h->n);
   upload (d->level, h->level, ngroups (h));
 }
@@ -87,15 +92,15 @@ void gpu_links_free (TreeLinks * d)
   for (int i = 0; i < dimension; i++) {
     CUDA (cudaFree (d->x [i]));
     CUDA (cudaFree (d->faces [i]));
+    CUDA (cudaFree (d->coarse [i]));
   }
   for (int i = 0; i < TREE_NGROUPS; i++)
     CUDA (cudaFree (d->group [i]));
-  for (int i = 0; i < TREE_NEDGES; i++) {
-    CUDA (cudaFree (d->edges [i].target));
-    for (int w = 0; w < TREE_NCHILDREN; w++)
-      CUDA (cudaFree (d->edges [i].source [w]));
-    CUDA (cudaFree (d->edges [i].side));
-  }
+  CUDA (cudaFree (d->refined));
+  CUDA (cudaFree (d->halo));
+  CUDA (cudaFree (d->ghost_target));
+  CUDA (cudaFree (d->ghost_source));
+  CUDA (cudaFree (d->ghost_side));
   CUDA (cudaFree (d->leaves));
   CUDA (cudaFree (d->active));
   CUDA (cudaFree (d->flags));
@@ -110,24 +115,30 @@ template <typename T> static int differ (const T * d, const T * h, int n)
   return memcmp (a.data(), h, n*sizeof (T)) != 0;
 }
 
-static int edges_differ (const HyperEdges * d, const HyperEdges * h)
+/* the lists of cells to write */
+static int targets_differ (const TreeLinks * d, const TreeLinks * h)
 {
-  if (d->n != h->n || d->width != h->width || d->run != h->run ||
-      memcmp (d->start, h->start, sizeof (h->start)))
+  if (d->nrefined != h->nrefined || d->nhalo != h->nhalo ||
+      d->nghost != h->nghost ||
+      memcmp (d->ncoarse, h->ncoarse, sizeof (h->ncoarse)) ||
+      memcmp (d->refinedstart, h->refinedstart, sizeof (h->refinedstart)) ||
+      memcmp (d->halostart, h->halostart, sizeof (h->halostart)) ||
+      memcmp (d->ghoststart, h->ghoststart, sizeof (h->ghoststart)))
     return 1;
-  int bad = differ (d->target, h->target, h->n);
-  for (int w = 0; w < h->width; w++)
-    bad += differ (d->source [w], h->source [w], h->n);
-  if (h->side)
-    bad += differ (d->side, h->side, h->n);
+  int bad = differ (d->refined, h->refined, h->nrefined);
+  bad += differ (d->halo, h->halo, h->nhalo);
+  bad += differ (d->ghost_target, h->ghost_target, h->nghost);
+  bad += differ (d->ghost_source, h->ghost_source, h->nghost);
+  bad += differ (d->ghost_side, h->ghost_side, h->nghost);
+  for (int i = 0; i < dimension; i++)
+    bad += differ (d->coarse [i], h->coarse [i], h->ncoarse [i]);
   return bad;
 }
 
 int gpu_links_differ (const TreeLinks * d, const TreeLinks * h)
 {
-  int bad = d->n != h->n || d->nleaves != h->nleaves || d->nhalo != h->nhalo ||
+  int bad = d->n != h->n || d->nleaves != h->nleaves ||
     memcmp (d->start, h->start, sizeof (h->start)) ||
-    memcmp (d->halostart, h->halostart, sizeof (h->halostart)) ||
     memcmp (d->leafstart, h->leafstart, sizeof (h->leafstart)) ||
     memcmp (d->activestart, h->activestart, sizeof (h->activestart)) ||
     d->nactive != h->nactive;
@@ -140,15 +151,13 @@ int gpu_links_differ (const TreeLinks * d, const TreeLinks * h)
       differ (d->faces [i], h->faces [i], h->nfaces [i]);
   for (int i = 0; i < TREE_NGROUPS; i++)
     bad += differ (d->group [i], h->group [i], ngroups (h));
-  for (int i = 0; i < TREE_NEDGES; i++)
-    bad += edges_differ (&d->edges [i], &h->edges [i]);
+  bad += targets_differ (d, h);
   bad += differ (d->parent, h->parent, ngroups (h));
   bad += differ (d->child, h->child, h->n);
   bad += differ (d->flags, h->flags, h->n);
   bad += differ (d->level, h->level, ngroups (h));
   bad += differ (d->leaves, h->leaves, h->nleaves);
   bad += differ (d->active, h->active, h->nactive);
-  bad += differ (d->halo, h->halo, h->nhalo);
   return bad;
 }
 

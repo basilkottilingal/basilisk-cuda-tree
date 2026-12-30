@@ -71,11 +71,13 @@
       if (loop == TREE_LEVEL_OR_LEAF)
         r.list [1] = t->leaves, r.n [1] = t->leafstart [l];
     }
-    else if (loop == TREE_COARSE_LEVEL || loop == TREE_GHOSTS) {
-      const HyperEdges * a = &t->edges [loop == TREE_GHOSTS ? TREE_BOUNDARY :
-                                        TREE_RESTRICTION];
-      r.list [0] = a->target + a->start [l];
-      r.n [0] = a->start [l + 1] - a->start [l];
+    else if (loop == TREE_COARSE_LEVEL) {
+      r.list [0] = t->refined + t->refinedstart [l];
+      r.n [0] = t->refinedstart [l + 1] - t->refinedstart [l];
+    }
+    else if (loop == TREE_GHOSTS) {
+      r.list [0] = t->ghost_target + t->ghoststart [l];
+      r.n [0] = t->ghoststart [l + 1] - t->ghoststart [l];
     }
     else if (loop == TREE_HALO && l < TREE_MAX_DEPTH) {
       r.list [0] = t->halo + t->halostart [l + 1];

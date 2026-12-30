@@ -39,14 +39,16 @@ The coarse faces, from the fine ones. The fine faces are never matched
 themselves, so all the levels are done at the same time. */
 
 template <typename T>
-__global__ void flux_matching (HyperEdges a, T * f)
+__global__ void flux_matching (TreeLinks t, int d, T * f)
 {
-  int e = blockIdx.x*blockDim.x + threadIdx.x;
-  if (e < a.n) {
+  int i = blockIdx.x*blockDim.x + threadIdx.x;
+  if (i < t.ncoarse [d]) {
+    int id = t.coarse [d][i], first = t.child [id];
     T sum = 0;
-    for (int w = 0; w < TREE_NCHILDREN/2; w++)
-      sum += f [a.source [w][e]];
-    f [a.target [e]] = sum/(TREE_NCHILDREN/2);
+    for (int c = 0; c < TREE_NCHILDREN; c++)
+      if (!tree_half (c, d))                        /* it touches this face */
+        sum += f [first + c];
+    f [id] = sum/(TREE_NCHILDREN/2);
   }
 }
 
@@ -84,11 +86,9 @@ static void face_gradient_all (const TreeLinks * d, const T * p, T * const * g,
 template <typename T>
 static void flux_matching_all (const TreeLinks * d, T * const * f)
 {
-  for (int i = 0; i < dimension; i++) {
-    const HyperEdges & a = d->edges [TREE_FLUX + i];
-    if (a.n > 0)
-      flux_matching<<<BLOCKS (a.n), THREADS>>> (a, f [i]);
-  }
+  for (int i = 0; i < dimension; i++)
+    if (d->ncoarse [i] > 0)
+      flux_matching<<<BLOCKS (d->ncoarse [i]), THREADS>>> (*d, i, f [i]);
   CUDA (cudaGetLastError());
 }
 

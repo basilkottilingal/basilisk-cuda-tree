@@ -43,31 +43,27 @@ static void tree_links_alloc (TreeLinks * h, int n)
   NEW (h->flags, uint8_t);
 }
 
-/* empties a cache, with room for n edges */
-static void hyperedges_init (HyperEdges * h, int n, int width, int run,
-			     bool side)
+/* empties the lists of cells to write, with room for n cells in each */
+static void tree_targets_new (TreeLinks * h, int n)
 {
-  h->n = 0, h->width = width, h->run = run;
-  if (n <= h->max)
+  h->nrefined = h->nhalo = h->nghost = 0;
+  if (n <= h->maxghost)
     return;
-  h->max = n + n/4;
-  NEW (h->target, int);
-  for (int w = 0; w < width; w++) {
-    NEW (h->source[w], int);
+  h->maxrefined = h->maxhalo = h->maxghost = n;
+  int max = n;
+#define NEW_LIST(p, type) free (p); p = (type *) malloc (max*sizeof (type))
+  NEW_LIST (h->refined, int);
+  NEW_LIST (h->halo, int);
+  NEW_LIST (h->ghost_target, int);
+  NEW_LIST (h->ghost_source, int);
+  NEW_LIST (h->ghost_side, uint8_t);
+  for (int d = 0; d < dimension; d++) {
+    h->maxcoarse[d] = max;
+    NEW_LIST (h->coarse[d], int);
   }
-  if (side) {
-    NEW (h->side, uint8_t);
-  }
+#undef NEW_LIST
 }
 #undef NEW
-
-static void hyperedges_free (HyperEdges * h)
-{
-  free (h->target);
-  for (int w = 0; w < TREE_NCHILDREN; w++)
-    free (h->source[w]);
-  free (h->side);
-}
 
 /**
 The groups of siblings around each group. */
@@ -200,56 +196,34 @@ static bool tree_basilisk_fills (Point point)
 }
 
 /**
-Fills the hyperedges. The links must be up to date. */
+Fills the lists of the refined, halo and ghost cells. The links must be up to
+date. */
 
-static void tree_edges_update (TreeLinks * h, const TreeIds * t)
+static void tree_targets_update (TreeLinks * h, const TreeIds * t)
 {
-  int nhalo = 0, nghost = 0;
-  for (int id = 0; id < h->n; id++) {
-    nhalo += (h->flags[id] & TREE_NODE_IS_HALO) != 0;
-    nghost += (h->flags[id] & TREE_NODE_IS_BOUNDARY) != 0;
-  }
-  HyperEdges * r = &h->edges[TREE_RESTRICTION];
-  HyperEdges * p = &h->edges[TREE_PROLONGATION];
-  HyperEdges * b = &h->edges[TREE_BOUNDARY];
-  hyperedges_init (r, h->n - h->nleaves - nhalo - nghost, 1, TREE_NCHILDREN,
-		   false);
-  hyperedges_init (p, nhalo, TREE_NCHILDREN, 1, false);
-  hyperedges_init (b, nghost, 1, 1, true);
-
+  tree_targets_new (h, h->n);
   for (int l = 0; l <= TREE_MAX_DEPTH; l++) {
-    r->start[l] = r->n, p->start[l] = p->n, b->start[l] = b->n;
+    h->refinedstart[l] = h->nrefined;
+    h->halostart[l] = h->nhalo;
+    h->ghoststart[l] = h->nghost;
     for (int id = h->start[l]; id < h->start[l + 1]; id++)
       if (h->flags[id] & TREE_NODE_IS_BOUNDARY) {
 	uint8_t side;
 	int source = tree_ghost_source (h, t, id, &side);
 	if (source >= 0) { // the others are too far: they are never used
-	  b->target[b->n] = id;
-	  b->source[0][b->n] = source;
-	  b->side[b->n++] = side;
+	  h->ghost_target[h->nghost] = id;
+	  h->ghost_source[h->nghost] = source;
+	  h->ghost_side[h->nghost++] = side;
 	}
       }
-      else if (h->flags[id] & TREE_NODE_IS_HALO) {
-	int parent = tree_parent (h, id), o[dimension];
-	for (int d = 0; d < dimension; d++)
-	  o[d] = tree_half (id, d) ? 1 : -1; // which half of the parent
-	for (int w = 0; w < TREE_NCHILDREN; w++)
-	  p->source[w][p->n] = tree_move (h, parent, o, w);
-	p->target[p->n++] = id;
-      }
-      else if (h->flags[id] && !(h->flags[id] & TREE_NODE_LEAF)) {
-	r->target[r->n] = id;
-	r->source[0][r->n++] = h->child[id];
-      }
+      else if (h->flags[id] & TREE_NODE_IS_HALO)
+	h->halo[h->nhalo++] = id;
+      else if (h->flags[id] && !(h->flags[id] & TREE_NODE_LEAF))
+	h->refined[h->nrefined++] = id;
   }
-  r->start[TREE_MAX_DEPTH + 1] = r->n;
-  p->start[TREE_MAX_DEPTH + 1] = p->n;
-  b->start[TREE_MAX_DEPTH + 1] = b->n;
-
-  h->halo = p->target; // the same list, not a copy
-  h->nhalo = p->n;
-  for (int l = 0; l < TREE_MAX_DEPTH + 2; l++)
-    h->halostart[l] = p->start[l];
+  h->refinedstart[TREE_MAX_DEPTH + 1] = h->nrefined;
+  h->halostart[TREE_MAX_DEPTH + 1] = h->nhalo;
+  h->ghoststart[TREE_MAX_DEPTH + 1] = h->nghost;
 }
 
 /**
@@ -266,39 +240,22 @@ are
 static void tree_faces_update (TreeLinks * h)
 {
   for (int d = 0; d < dimension; d++) {
-    HyperEdges * a = &h->edges[TREE_FLUX + d];
-    int ncoarse = 0, bit = 1 << (dimension - 1 - d); // of the child number
-    h->nfaces[d] = 0;
-    for (int pass = 0; pass < 2; pass++) { // counts, then fills
-      if (pass)
-	hyperedges_init (a, ncoarse, TREE_NCHILDREN/2, 1, false);
-      for (int l = 0; l <= TREE_MAX_DEPTH; l++) {
-	a->start[l] = a->n;
-	for (int id = h->start[l]; id < h->start[l + 1]; id++) {
-	  int left = tree_beside (h, id, d, 0);
-	  if (left < 0)
-	    continue;
-	  bool leaf = h->flags[id] & TREE_NODE_LEAF;
-	  bool leafleft = h->flags[left] & TREE_NODE_LEAF;
-	  if (!leaf && !leafleft)
-	    continue;
-	  if (!tree_is_refined (h->flags[id]) &&
-	      !tree_is_refined (h->flags[left])) {
-	    if (pass)
-	      h->faces[d][h->nfaces[d]++] = id;
-	  }
-	  else if (!pass)
-	    ncoarse++;
-	  else {
-	    for (int c = 0, w = 0; c < TREE_NCHILDREN; c++)
-	      if (!(c & bit))
-		a->source[w++][a->n] = h->child[id] + c;
-	    a->target[a->n++] = id;
-	  }
-	}
+    h->nfaces[d] = h->ncoarse[d] = 0;
+    for (int l = 0; l <= TREE_MAX_DEPTH; l++)
+      for (int id = h->start[l]; id < h->start[l + 1]; id++) {
+	int left = tree_beside (h, id, d, 0);
+	if (left < 0)
+	  continue;
+	bool leaf = h->flags[id] & TREE_NODE_LEAF;
+	bool leafleft = h->flags[left] & TREE_NODE_LEAF;
+	if (!leaf && !leafleft)
+	  continue;
+	if (!tree_is_refined (h->flags[id]) &&
+	    !tree_is_refined (h->flags[left]))
+	  h->faces[d][h->nfaces[d]++] = id;
+	else
+	  h->coarse[d][h->ncoarse[d]++] = id;
       }
-    }
-    a->start[TREE_MAX_DEPTH + 1] = a->n;
   }
 }
 
@@ -370,18 +327,21 @@ void tree_links_update (TreeLinks * h, const TreeIds * t)
     h->leafstart[l] = i, h->activestart[l] = j;
   }
   tree_groups_update (h, t);
-  tree_edges_update (h, t);
+  tree_targets_update (h, t);
   tree_faces_update (h);
 }
 
 void tree_links_free (TreeLinks * h)
 {
   for (int d = 0; d < dimension; d++)
-    free (h->x[d]), free (h->faces[d]);
+    free (h->x[d]), free (h->faces[d]), free (h->coarse[d]);
   for (int d = 0; d < TREE_NGROUPS; d++)
     free (h->group[d]);
-  for (int k = 0; k < TREE_NEDGES; k++) // this frees h->halo
-    hyperedges_free (&h->edges[k]);
+  free (h->refined);
+  free (h->halo);
+  free (h->ghost_target);
+  free (h->ghost_source);
+  free (h->ghost_side);
   free (h->parent);
   free (h->child);
   free (h->leaves);

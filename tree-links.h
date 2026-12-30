@@ -10,52 +10,33 @@
   #include "tree-cuda-common.h"
 
   /**
-  ## Hyperedges
+  ## Lists of cells to write
 
-  A hyperedge is one cell to write (the target) and all the cells it is
-  computed from (the sources). There is one cache of hyperedges for each kind
-  of operation, sorted by the level of the target. Those of level l are
-  start[l] <= e < start[l+1], and can all be done at the same time.
+  Each operation writes the cells of one list, sorted by level. Those of level l
+  are start[l] <= i < start[l+1], and can all be done at the same time.
 
-  Edge e reads the cells source[w][e] + r, for 0 <= w < width, 0 <= r < run.
+  operation    | list         | reads
+  -------------|--------------|------------------------------------------------
+  restriction  | refined      | its children: child[id] + c
+  prolongation | halo         | its parent and the neighbours of the parent
+  boundary     | ghost_target | ghost_source, a cell inside the domain
+  flux, axis d | coarse[d]    | its fine faces: child[id] + c, on the left side
 
-  kind         | target               | width | run | sources
-  -------------|----------------------|-------|-----|--------------------------
-  RESTRICTION  | refined cell         | 1     | 2^d | its children
-  PROLONGATION | halo cell            | 2^d   | 1   | parent and its neighbours
-  BOUNDARY     | ghost cell           | 1     | 1   | cell inside the domain
-  FLUX + d     | coarse face, axis d  | 2^d/2 | 1   | its fine faces
-
-  For FLUX, target and sources are faces: see `faces` in TreeLinks.
+  Only the boundary has its sources in memory: they are few, and slow to find,
+  see tree_mirror(). The others are found with the links.
 
   Prolongation: source w is the parent, moved by one cell towards the target
-  along x if w & 1, y if w & 2, z if w & 4. The weight of bilinear
-  interpolation is thus 3^(d - number of bits of w)/4^d: 27, 9, 9, 3, ...
+  along x if w & 1, y if w & 2, z if w & 4: see tree_offset(). The weight of
+  bilinear interpolation is thus 3^(d - number of bits of w)/4^d: 27, 9, 9, ...
 
-  Boundary: bit b of side[e] is set if boundary b of Basilisk (right, left,
-  top, bottom, front, back) is crossed: one for faces, two or three for edges
-  and corners. If f_b(s) is the condition on side b, the ghost value is
+  Boundary: bit b of ghost_side[i] is set if boundary b of Basilisk (right,
+  left, top, bottom, front, back) is crossed: one for faces, two or three for
+  edges and corners. If f_b(s) is the condition on side b, the ghost value is
 
       sum of f_b(s) - (number of sides - 1)*s
 
   Order, as in Basilisk: restriction from fine to coarse, then for each level
   from coarse to fine, prolongation and after it boundary. */
-
-  typedef enum
-  {
-    TREE_RESTRICTION, TREE_PROLONGATION, TREE_BOUNDARY,
-    TREE_FLUX,                             /* one for each axis: TREE_FLUX + d */
-    TREE_NEDGES = TREE_FLUX + dimension
-  } TreeEdgeKind;
-
-  typedef struct {
-    int n, max;                      // edges in use, edges allocated
-    int width, run;
-    int start[TREE_MAX_DEPTH + 2];   // first edge of each level
-    int * target;
-    int * source[TREE_NCHILDREN];    // only the first `width` are used
-    uint8_t * side;                  // for TREE_BOUNDARY, NULL for the others
-  } HyperEdges;
 
   /**
   ## Level 0
@@ -94,10 +75,18 @@
     int activestart[TREE_MAX_DEPTH + 2];
     int * faces[dimension];          // faces of the leaves: the face on the
     int nfaces[dimension];           // left of cell id, along each axis
-    HyperEdges edges[TREE_NEDGES];   // one cache for each TreeEdgeKind
-    int * halo, nhalo;               // ids of the halo cells, by level: the
-                                     // targets of TREE_PROLONGATION
-    int halostart[TREE_MAX_DEPTH + 2]; // first entry in halo of each level
+
+    /* the cells to write, by level: see above. max: entries allocated */
+    int * refined, nrefined, maxrefined;
+    int refinedstart[TREE_MAX_DEPTH + 2];
+    int * halo, nhalo, maxhalo;
+    int halostart[TREE_MAX_DEPTH + 2];
+    int * ghost_target, * ghost_source; // the ghost cell, the cell inside
+    uint8_t * ghost_side;               // the sides crossed
+    int nghost, maxghost;
+    int ghoststart[TREE_MAX_DEPTH + 2];
+    int * coarse[dimension];         // coarse faces, replaced by finer ones
+    int ncoarse[dimension], maxcoarse[dimension];
   } TreeLinks;
 
   /* A cell with children in use, not only halo ones */

@@ -1,10 +1,10 @@
 # basilisk-cuda-tree
 
-Adaptive quadtree and octree grids for [Basilisk](http://basilisk.fr) on NVIDIA cards.
+An attempt to run the tree of [Basilisk](http://basilisk.fr) in CUDA: adaptive quadtree and octree grids on NVIDIA cards.
 
 It is the cell-based tree of Basilisk, not a tree of blocks. Your program does not change: you choose the grid when you compile. `foreach()` loops, `boundary()` and `adapt_wavelet()` then run on the graphics card. Only the tree itself is refined and coarsened by the CPU.
 
-This started as a project to learn CUDA. It is tested against Basilisk (see [Tests](#tests)), but it is young: compare a short run with `-grid=octree` before you trust a long one.
+It is tested against Basilisk (see [Tests](#tests)), but it is young: compare a short run with `-grid=octree` before you trust a long one.
 
 **Speed**, vortex ring with `navier-stokes/centered.h`, adapted at each step, ms per step:
 
@@ -14,6 +14,8 @@ This started as a project to learn CUDA. It is tested against Basilisk (see [Tes
 | 192 000 | 32 | 43 | 404 |
 
 The gain comes with the size of the mesh. With a few thousand leaves, stay on the CPU.
+
+**Depth:** the same flow in 3D ran at **level 12** on a card with 6 GB, with 14 million cells in double precision. A uniform grid of level 12 would have 69 billion cells. See [Memory limits](#memory-limits).
 
 ## Quick start
 
@@ -88,7 +90,35 @@ gpu-tree/cuda/compile.sh -grid=cuda/double/octree gpu-tree/cuda/test/grid/ring.c
 - **2D and 3D only.** Maximum level 15. One card.
 - **Not available:** MPI, `mask()`, layers, `dimensions()` (domains which are not a square or a cube).
 - **Not tested:** embedded boundaries, axisymmetric solvers, and most of the output functions. `dump()` and `restore()` are tested.
-- **Memory of the card:** about 61 bytes per cell for the tree in 3D, and 8 for each scalar in double. With 6 GB, a two-phase flow in 3D should reach about 15 million cells (estimate). If the card is full, the program stops.
+
+### Memory limits
+
+The memory of the card is shared by the cells and the scalars: **with more cells, fewer scalars fit**. In 3D, one cell takes about
+
+    61 bytes for the tree + 8 bytes for each scalar      (4 in single precision)
+
+A cell is here any cell of the tree, also the refined, halo and ghost cells: 1.5 to 1.9 for each leaf in the runs below. Largest meshes which were run on a card with **6 GB**:
+
+| Program, 3D | Precision | Scalars | Level | Leaves | Cells |
+|---|---|---|---|---|---|
+| Poisson solver alone | double | 2, and 3 while solving | 11 | 23 million | 43 million |
+| Vortex ring, Navier-Stokes | single | 23 | 12 | 12 million | 18 million |
+| Vortex ring, Navier-Stokes | double | 23 | 12 | 7.5 million | 14 million |
+
+What it means for the number of scalars, in double precision (calculated, with 5.3 GB for the tree and the scalars):
+
+| Cells | Scalars which fit at most |
+|---|---|
+| 5 million | 120 |
+| 10 million | 58 |
+| 20 million | 25 |
+| 40 million | 8 |
+
+Count the temporary fields too: a two-phase flow with surface tension in 3D has 25 scalars, and 37 with the temporary ones.
+
+- **In practice less fits,** as the room for the cells doubles when it is full. The arrays are then twice on the card for a moment. Without more, the vortex ring in double stops above 8.4 million cells. For more, [reserve the room](#large-meshes) at the start, as in the runs above.
+- **If the card is full, the program stops.** Write snapshots with `dump()`.
+- **For comparison,** a uniform grid on the card stores all the cells of the finest level. The vortex ring at level 9 would need about 14 GB in single precision: on this card, level 8 is the last one. The tree only pays for the cells which it uses, so here the number of cells is the limit, and not the level.
 
 ## Drawbacks
 
@@ -234,6 +264,29 @@ The residual is computed in double, the multigrid correction in single. The numb
 ### Renumbering
 
 The event gives the ids again, by level and along a z-order curve, every 15 steps. Vortex ring in double, adapted at each step, renumbering included: 4% faster with 0.36 million cells, 12% with 3.5 million. Ids which your program has kept have no meaning afterwards.
+
+### Large meshes
+
+When there is no room for a new cell, the number of places doubles: 4.2, 8.4, then 16.8 million. To choose it yourself, reserve it before the mesh grows. For 14 million cells in 3D:
+
+```c
+event init (i = 0)
+{
+  family_reserve (_tree->pool, 14000000/8);      /* 8 cells for each family, 4 in 2D */
+  ...
+}
+```
+
+This only works with the grids of this project. The vortex ring at level 12, with a thin core (0.03, in a box of size 8), adapted at each step:
+
+| Precision | Reserved | Leaves | Cells | Memory of the card | One step |
+|---|---|---|---|---|---|
+| double | no | 4.4 million | 7.3 million | 2.1 GB | 0.70 s |
+| double | 14 million | 6.1 million | 11.0 million | 3.3 GB | 0.95 s |
+| double | 14 million | 7.5 million | 14.0 million | 4.0 GB | 1.1 s |
+| single | 24 million | 11.9 million | 17.9 million | 3.4 GB | - |
+
+These runs show that such a mesh fits and what it costs. They are short (6 to 12 steps), and their results were not compared with another code. With 16 million places in double, the program stopped once the mesh needed more than that.
 
 ### Curvature
 

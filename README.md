@@ -1,1 +1,283 @@
 # basilisk-cuda-tree
+
+Adaptive quadtree and octree grids for [Basilisk](http://basilisk.fr) on NVIDIA cards.
+
+It is the cell-based tree of Basilisk, not a tree of blocks. Your program does not change: you choose the grid when you compile. `foreach()` loops, `boundary()` and `adapt_wavelet()` then run on the graphics card. Only the tree itself is refined and coarsened by the CPU.
+
+This started as a project to learn CUDA. It is tested against Basilisk (see [Tests](#tests)), but it is young: compare a short run with `-grid=octree` before you trust a long one.
+
+**Speed**, vortex ring with `navier-stokes/centered.h`, adapted at each step, ms per step:
+
+| Leaves | Card, single | Card, double | Basilisk, 8 threads |
+|---|---|---|---|
+| 58 000 | 21 | 27 | 45 |
+| 192 000 | 32 | 43 | 404 |
+
+The gain comes with the size of the mesh. With a few thousand leaves, stay on the CPU.
+
+## Quick start
+
+You need Basilisk (`src/`, with `qcc`), CUDA (`nvcc`), and `gcc`. Clone this repository two folders below the one of Basilisk:
+
+```sh
+cd basilisk
+git clone https://github.com/basilkottilingal/basilisk-cuda-tree.git gpu-tree/cuda
+```
+
+Compile and run, for example the vortex ring (maximum level 7, until t = 0.1):
+
+```sh
+gpu-tree/cuda/compile.sh -grid=cuda/double/octree gpu-tree/cuda/test/grid/ring.c -o ring
+./ring 7 0.1
+```
+
+| `-grid=` | Runs on | Precision |
+|---|---|---|
+| `cuda/double/quadtree`, `cuda/double/octree` | card | double |
+| `cuda/quadtree`, `cuda/octree` | card | single |
+| `cpu/quadtree`, `cpu/octree` | CPU, to find errors | double |
+
+- The library of the grid is made the first time. The kernels are compiled when the program first runs, then kept: **the first run starts slowly**, about 20 seconds for this example.
+- For another card than the 30 series, set its architecture, e.g. `CUDA_ARCH=sm_89` for the 40 series.
+- All the other options go to `qcc`. See [Compiling](#compiling).
+
+## Recommendations
+
+**1. Start in double precision.** In single precision `poisson()` can stall above its tolerance on fine meshes.
+
+**2. Poisson in mixed precision:** 1.5 to 2.1 times faster than in double, with the same accuracy. Before the solvers:
+
+```c
+#define POISSON_MIXED 1
+#include "poisson-mixed.h"
+#include "navier-stokes/centered.h"
+```
+
+**3. Renumber the cells** from time to time, for large meshes (above about 0.3 million cells) which are often adapted. After the solver:
+
+```c
+#include "renumbering-event.h"
+```
+
+**4. Surface tension:** compute the curvature on the card too. Before `tension.h`:
+
+```c
+#include "two-phase.h"
+#include "curvature-card.h"
+#include "tension.h"
+```
+
+**5. Look for loops which stayed on the CPU.** The results are right, but the fields are copied each time. There is a warning when the program runs. `-DPRINTNKERNELS=1` prints a summary of the kernels and copies at the end, and `-DPRINTKERNELERROR=1` the kernels which do not compile.
+
+## Methods
+
+| Method | In short |
+|---|---|
+| **NanoVDB-like lookup** | A sparse table on the CPU, from (level, i, j, k) to the cell. Written for this project: the library NanoVDB is not needed |
+| **Family ids** | A cell is a number. The 2^d children of a cell are a *family*, with consecutive numbers. They do not change until you renumber |
+| **Links, not lookups, on the card** | The card has the neighbours of each family, and finds a neighbour cell with one read |
+| **Per family or per cell** | What siblings share is stored once: neighbours, parent, level, indices. Only the fields, the flags and the first child are per cell |
+| **Lists by level** | Leaves, refined cells, halo cells, ghost cells and faces. A kernel runs over one of them |
+| **Adaptation** | The card finds what to refine, the CPU changes the tree and sends only the changes, the card rebuilds its lists |
+| **Kernels from `qcc`** | `qcc` already writes the kernels of Basilisk's GPU grids. The driver compiles them for this tree |
+
+[More about the methods](#methods-in-detail).
+
+## Limits
+
+- **2D and 3D only.** Maximum level 15. One card.
+- **Not available:** MPI, `mask()`, layers, `dimensions()` (domains which are not a square or a cube).
+- **Not tested:** embedded boundaries, axisymmetric solvers, and most of the output functions. `dump()` and `restore()` are tested.
+- **Memory of the card:** about 61 bytes per cell for the tree in 3D, and 8 for each scalar in double. With 6 GB, a two-phase flow in 3D should reach about 15 million cells (estimate). If the card is full, the program stops.
+
+## Drawbacks
+
+- **Small meshes are slow on a card.** Each level needs its own kernels, and the coarse levels have few cells.
+- **The CPU still changes the tree:** 70 to 75% of the time of `adapt_wavelet()` on large meshes.
+- **No bit-for-bit agreement.** The card rounds differently, and relaxation is red/black, as in Basilisk's GPU grids. Turbulent or breaking flows will differ after some time, as do two runs on different computers.
+- **2D gains less than 3D.**
+
+## Working around Basilisk
+
+`src/` can stay as it is, but these are known problems of Basilisk (version of December 2026):
+
+| Problem | What to do |
+|---|---|
+| Fields made by `automatic()` are never freed: the memory grows, e.g. with `fraction()` in 3D | Needs a fix in `qcc` (`ast/translate.c`). Used for our tests |
+| `curvature()` and `position()` cannot be kernels | `curvature-card.h`, see above |
+| `f.tracers` can explode when an almost empty cell is refined, on all grids | Needs a fix in `vof.h`. Watch the total amount of the tracer |
+| `embed.h` and `draw.h` do not compile for GPU grids, also Basilisk's own | Not solved here |
+| Arrays with two dimensions are wrong in kernels: the loop runs on the CPU | Use an array with one dimension |
+| A `#include "grid/..."` in the program wins over `-grid=` | Remove this line |
+
+## Tests
+
+`test/test.sh` runs 172 tests, on the CPU and on the card. Most of them compare each cell with Basilisk's own tree. Largest differences in double precision:
+
+| Test | Difference |
+|---|---|
+| Refine, coarsen, `adapt_wavelet()`, `poisson()` | 1e-13 |
+| Navier-Stokes with a tracer, 12 steps, adapted at each step | 1e-14 |
+| Two-phase drop with surface tension, 3D, 3 steps | 2e-14 |
+
+```sh
+test/test.sh              # everything, 10 to 30 minutes
+test/test.sh nogpu        # without a card
+test/test.sh "grid 3D"    # only the tests with this name
+```
+
+## Hardware used
+
+Everything was developed and measured on **one laptop**. Other cards and other versions of CUDA have not been tried.
+
+| | |
+|---|---|
+| Card | NVIDIA RTX A3000 Laptop, 6 GB (`sm_86`), driver 595 |
+| CPU | Intel Core i9-11950H, 8 cores |
+| Software | CUDA 13.5, gcc 13.3, Linux |
+
+This card is slow in double precision (1/64 of single, for the arithmetic alone).
+
+---
+
+# In detail
+
+## Compiling
+
+`compile.sh` calls `qcc` with the right options. The `Makefile` does the same, from the folder of the program:
+
+```sh
+make -f .../gpu-tree/cuda/Makefile ring GRID=cuda/double/octree FLAGS="-DPRINTNKERNELS=1"
+```
+
+| Option | Where | Meaning |
+|---|---|---|
+| `BASILISK` | environment | The folder `src/` of Basilisk. Default: `../../src` |
+| `CUDA_ARCH` | environment, or `make` | Generation of the card. Default: `sm_86` |
+| `TREE_LIB` | environment, or `make` | Where the libraries are kept. Default: `lib/` |
+| `-DPRINTNKERNELS=1` | `qcc` | Summary of kernels and copies at the end |
+| `-DPRINTKERNELERROR=1` | `qcc` | Prints the kernels which do not compile |
+| `-DPRINTKERNEL=1` | `qcc` | Prints all the kernels |
+| `-DRENUMBERING_STEPS=20` | `qcc` | Steps between two renumberings. Default: 15 |
+
+After a change of `CUDA_ARCH`, remove the old libraries first: `make clean`.
+
+**To compare with Basilisk on the CPU,** use the same relaxation: compile the CPU program with `-DGAUSS_SEIDEL=1`. With interfaces, also run the card with `TREE_FMAD=0` in the environment: it then rounds as the CPU does. A normal run needs neither.
+
+## Methods in detail
+
+### From indices to a cell: a sparse table
+
+Basilisk finds a cell from its level and indices. `nano-vdb.c` does this with one tree for each level, with three steps, as in NanoVDB:
+
+    top of the level  ->  middle node (16 per axis)  ->  leaf (8 per axis)  ->  id
+
+Only the CPU uses it, when it changes the tree. Empty nodes are used again.
+
+### Family ids
+
+    id = (family << d) + child number
+
+- The children of a cell are always created together, so a family is complete. `child [id]` is the number of its first cell.
+- A sibling is found by changing bits of the id, without reading memory.
+- A new family takes the place of a removed one, so **the fields do not move when the mesh changes**. After many adaptations, cells which are close in space can be far apart in memory: this is why renumbering helps.
+
+### What is stored for a family, and what for a cell
+
+| For each family | For each cell |
+|---|---|
+| The first cell of the 3^d families around it (itself included) | The first child |
+| Parent | Flags: leaf, halo, ghost |
+| Level | The fields |
+| Indices of the first cell | |
+
+In 3D the neighbours take 27 numbers for 8 cells: 13.5 bytes per cell. The 6 neighbours of each cell would take 24, without the diagonal ones. The position of the cell in its family says which of the 27 to read.
+
+### Halo and ghost cells
+
+They are normal cells with a value, as in Basilisk, so a stencil never has to look for a missing neighbour. `boundary()` fills them level by level:
+
+| List | Cells to write | Read from |
+|---|---|---|
+| `refined` | Refined cells | Their children |
+| `halo` | Halo cells | The parent, and its neighbours |
+| `ghost_target` | Ghost cells | `ghost_source`, a cell inside; `ghost_side` says which walls are crossed |
+| `coarse [d]` | Coarse faces beside finer cells | The fine faces |
+
+Only the ghost cells keep the number of the cell they read. The others find it with the links. Storing all of them was tried: 23% more memory in 3D, and no faster there. In 2D it was up to 9% faster for Poisson.
+
+Both layers of ghost cells are filled, as `heights.h` needs two.
+
+### `adapt_wavelet()`
+
+1. **Card:** the error of each cell, with the `prolongation` of each field.
+2. **CPU:** refines and coarsens the tree, and keeps the 2:1 balance.
+3. **Card:** updates the links from the list of changes, rebuilds its lists, and fills the new cells with your `refine` and `restriction`.
+
+No field is copied to the CPU. Time for 1.2 million cells, for one field and the default operators: 10 ms, against 145 ms for Basilisk on the CPU.
+
+### Poisson in mixed precision
+
+The residual is computed in double, the multigrid correction in single. The number of iterations is the same as in double. In 3D, tolerance 1e-9:
+
+| Leaves | Coefficient | `poisson()` | `poisson_mixed()` |
+|---|---|---|---|
+| 0.64 million | constant | 64 ms | 32 ms |
+| 0.64 million | field | 64 ms | 41 ms |
+| 4.9 million | constant | 373 ms | 179 ms |
+| 4.9 million | field | 370 ms | 241 ms |
+
+- `project()` uses it too. The viscosity has its own solver, which does not change.
+- It calls `poisson()` for the cases which it cannot do, such as embedded boundaries or your own `prolongation` of the solution.
+- A flow whose projections only need 1 or 2 iterations gains nothing: the vortex ring is one.
+
+### Renumbering
+
+The event gives the ids again, by level and along a z-order curve, every 15 steps. Vortex ring in double, adapted at each step, renumbering included: 4% faster with 0.36 million cells, 12% with 3.5 million. Ids which your program has kept have no meaning afterwards.
+
+### Curvature
+
+`curvature.h` cannot run on the card as `qcc` writes it. `curvature-card.h` gives the same results with other loops. With 127 000 leaves in 3D, a curvature takes 0.3 ms instead of 18, and a whole step of a falling drop 119 ms instead of 163.
+
+## What runs on the CPU
+
+The driver copies the fields when needed, so the results stay right, but it costs time. These loops stay on the CPU:
+
+- loops with `printf()` or with functions which are not in the program, and loops marked `serial`,
+- loops which write in an array, or use a structure of your program,
+- `foreach_cell()` and the other loops which walk through the tree,
+- the whole adaptation, if a field has its own `coarsen` function, as in `distance.h`.
+
+`foreach_region()`, `foreach_boundary()` and `foreach_vertex()` run on the card.
+
+A sum over the cells needs `reduction()`: without it the loop is wrong on the card, as with OpenMP.
+
+## Which programs work
+
+All the 218 programs of Basilisk's `src/test/` were compiled for this grid. **None was run,** so this says nothing about their results.
+
+| | Programs |
+|---|---|
+| Compile as they are | 66 |
+| Need a small change | 68 |
+| Do not work: 1D, MPI, layers, `mask()`, `dimensions()`... | 84 |
+
+## Files
+
+| Files | Content |
+|---|---|
+| `compile.sh`, `Makefile` | To compile a program |
+| `grid/` | The names for `-grid=` |
+| `poisson-mixed.h`, `renumbering-event.h`, `curvature-card.h` | To include in your program |
+| `nano-vdb.*`, `family-pool.*`, `tree.*` | The tree on the CPU |
+| `tree-links.h`, `tree-range.h` | The links and lists, for the CPU and the card |
+| `tree-grid*.h`, `tree-kernel.h`, `tree-card*` | The grid for Basilisk, and the driver of the card |
+| `tree-gpu.cu`, `*.cuh` | Kernels written by hand: boundaries, faces, Poisson, adaptation, renumbering |
+| `test/` | Tests and benchmarks |
+
+## Tests and benchmarks
+
+- `test/test.sh` compiles in a temporary folder. Nothing is written in `src/`. The programs run one at a time, as two at once can block the card.
+- `test/bench.sh` compares the card with Basilisk on the CPU, and adds the results to `test/bench.txt`. Leave the computer alone meanwhile.
+- `test/long-drops.c` is a long two-phase simulation, about 10 minutes, to look for leaks and drifts. It is not part of `test.sh`.
+- **Comparing with Basilisk needs care.** Avoid symmetric flows: where a value is zero by symmetry, rounding decides. After 12 steps of the 3D drop, Basilisk also differs from itself if the first velocity is changed by 1e-15.

@@ -10,8 +10,11 @@
 #   nogpu   skip them
 #   name    only run the tests whose name contains this, e.g. links
 
+[ -x "$BASILISK/qcc" ] || {
+  echo "test.sh: warning: qcc was not found in BASILISK='$BASILISK'." \
+    "Set it first: export BASILISK=/path/to/basilisk/src" >&2; exit 1; }
+export BASILISK=$(realpath "$BASILISK")
 cd "$(dirname "$0")" || exit 1
-export BASILISK=$(realpath ../../../src)
 export ASAN_OPTIONS=detect_leaks=0   # Basilisk does not free everything at exit
 SAN="-g -O1 -fsanitize=address,undefined"
 B=$(mktemp -d) || exit 1

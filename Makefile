@@ -1,7 +1,11 @@
 # Compiles a Basilisk program with our own tree: the same as compile.sh.
 # From the folder of the program, for ring.c:
 #
-#   make -f .../gpu-tree/cuda/Makefile ring GRID=cuda/octree
+#   make -f /path/to/basilisk-cuda-tree/Makefile ring GRID=cuda/octree
+#
+# BASILISK must be the folder src/ of Basilisk, as its INSTALL file asks for:
+#
+#   export BASILISK=/path/to/basilisk/src
 #
 #   GRID=cuda/octree, cuda/quadtree                  graphics card, single precision
 #   GRID=cuda/double/octree, cuda/double/quadtree    graphics card, double precision
@@ -24,8 +28,6 @@
 
 GRID      ?= cuda/octree
 HERE      := $(patsubst %/,%,$(dir $(realpath $(lastword $(MAKEFILE_LIST)))))
-BASILISK  ?= $(realpath $(HERE)/../../src)
-export BASILISK
 CUDA_ARCH ?= sm_86
 TREE_LIB  ?= $(HERE)/lib
 
@@ -34,6 +36,16 @@ GRIDS := cuda/octree cuda/quadtree               \
 	 cpu/octree cpu/quadtree
 ifeq ($(filter $(GRID),$(GRIDS)),)
   $(error GRID=$(GRID) is not one of: $(GRIDS))
+endif
+
+# Only the programs need Basilisk, not the libraries
+ifneq ($(filter-out help lib libs link clean,$(MAKECMDGOALS)),)
+  ifeq ($(wildcard $(BASILISK)/qcc),)
+    $(warning qcc was not found in BASILISK='$(BASILISK)')
+    $(error Set it first: export BASILISK=/path/to/basilisk/src)
+  endif
+  override BASILISK := $(realpath $(BASILISK))
+  export BASILISK
 endif
 
 # What the name of the grid says
@@ -66,7 +78,7 @@ SOURCES := $(wildcard $(addprefix $(HERE)/,*.h *.c *.cu *.cuh)) $(HERE)/Makefile
 MAKEFLAGS += -r
 .PHONY: help lib libs link clean FORCE
 help:
-	@sed -n '2,24s/^# \{0,1\}//p' $(HERE)/Makefile
+	@sed -n '2,/^$$/s/^# \{0,1\}//p' $(HERE)/Makefile
 
 # The program is always compiled: make does not know the headers of Basilisk which it
 # uses, nor if GRID or FLAGS are those of the last time. qcc only works from the

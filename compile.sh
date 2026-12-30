@@ -15,11 +15,12 @@
 #
 # The library of the grid is made by the Makefile, in lib/ (or in $TREE_LIB), and made
 # again when a source file has changed. CUDA_ARCH: default sm_86.
+#
+# BASILISK must be the folder src/ of Basilisk, as its INSTALL file asks for:
+#   export BASILISK=/path/to/basilisk/src
 
 here=$(cd "$(dirname "$0")" && pwd)
-: ${BASILISK:=$(realpath "$here/../../src")}
-export BASILISK
-usage() { sed -n '2,20s/^# \?//p' "$0"; exit 1; }
+usage() { sed -n '2,/^$/s/^# \?//p' "$0"; exit 1; }
 
 grid= source= out= flags=() libs=()
 while [ $# -gt 0 ]; do
@@ -38,6 +39,13 @@ done
 [ -f "$source" ] || usage
 [ -n "$grid" ] && [ -f "$here/grid/$grid.h" ] || usage
 out=$(realpath -m "${out:-${source%.c}}")
+
+if [ ! -x "$BASILISK/qcc" ]; then
+  echo "compile.sh: warning: qcc was not found in BASILISK='$BASILISK'." \
+    "Set it first: export BASILISK=/path/to/basilisk/src" >&2
+  exit 1
+fi
+export BASILISK=$(realpath "$BASILISK")
 
 # The library, and those of CUDA. Only one compile.sh at a time makes it
 lib=$(realpath -m "${TREE_LIB:-$here/lib}")

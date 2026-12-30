@@ -21,17 +21,23 @@ The gain comes with the size of the mesh. With a few thousand leaves, stay on th
 
 ## Quick start
 
-You need Basilisk (`src/`, with `qcc`), CUDA (`nvcc`), and `gcc`. Clone this repository two folders below the one of Basilisk:
+You need Basilisk, CUDA (`nvcc`), and `gcc`. `BASILISK` must be set, as Basilisk's own [installation](http://basilisk.fr/src/INSTALL) asks for:
 
 ```sh
-cd basilisk
-git clone https://github.com/basilkottilingal/basilisk-cuda-tree.git gpu-tree/cuda
+export BASILISK=/path/to/basilisk/src      # if it is not in your ~/.bashrc yet
+```
+
+Clone this repository, anywhere:
+
+```sh
+git clone https://github.com/basilkottilingal/basilisk-cuda-tree.git basilisk-cuda-tree
+cd basilisk-cuda-tree
 ```
 
 Compile and run, for example the vortex ring (maximum level 7, until t = 0.1):
 
 ```sh
-gpu-tree/cuda/compile.sh -grid=cuda/double/octree gpu-tree/cuda/test/grid/ring.c -o ring
+./compile.sh -grid=cuda/double/octree test/grid/ring.c -o ring
 ./ring 7 0.1
 ```
 
@@ -155,9 +161,9 @@ All the problems found, with a small program and a patch for each, and how to ap
 | Two-phase drop with surface tension, 3D, 3 steps | 2e-14 |
 
 ```sh
-test/test.sh              # everything, 10 to 30 minutes
-test/test.sh nogpu        # without a card
-test/test.sh "grid 3D"    # only the tests with this name
+./test/test.sh              # everything, 10 to 30 minutes
+./test/test.sh nogpu        # without a card
+./test/test.sh "grid 3D"    # only the tests with this name
 ```
 
 ## Hardware used
@@ -181,12 +187,12 @@ This card is slow in double precision (1/64 of single, for the arithmetic alone)
 `compile.sh` calls `qcc` with the right options. The `Makefile` does the same, from the folder of the program:
 
 ```sh
-make -f .../gpu-tree/cuda/Makefile ring GRID=cuda/double/octree FLAGS="-DPRINTNKERNELS=1"
+make -f /path/to/basilisk-cuda-tree/Makefile ring GRID=cuda/double/octree FLAGS="-DPRINTNKERNELS=1"
 ```
 
 | Option | Where | Meaning |
 |---|---|---|
-| `BASILISK` | environment | The folder `src/` of Basilisk. Default: `../../src` |
+| `BASILISK` | environment | The folder `src/` of Basilisk. Needed to compile a program |
 | `CUDA_ARCH` | environment, or `make` | Generation of the card. Default: `sm_86` |
 | `TREE_LIB` | environment, or `make` | Where the libraries are kept. Default: `lib/` |
 | `-DPRINTNKERNELS=1` | `qcc` | Summary of kernels and copies at the end |
@@ -293,8 +299,8 @@ This only works with the grids of this project. The vortex ring at level 12, wit
 The memory is the highest value seen during the run. `test/memory-limit.sh` runs these cases again, and those of [Memory limits](#memory-limits), one after the other in about 6 minutes. It can also try another size:
 
 ```sh
-test/memory-limit.sh                         # all of them
-test/memory-limit.sh double 12 0.0045 14     # level, error, millions of cells reserved
+./test/memory-limit.sh                         # all of them
+./test/memory-limit.sh double 12 0.0045 14     # level, error, millions of cells reserved
 ```
 
 These runs show that such a mesh fits and what it costs. They are short (12 steps), and their results were not compared with another code. With 16 million places in double, the program stopped once the mesh needed more than that.

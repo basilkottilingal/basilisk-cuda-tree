@@ -4,8 +4,8 @@ Checked on 2026-12-28, and numbers 7 to 10 on 2026-12-29.
 
 **Each bug has a patch**, `NUMBER-NAME.patch`. For the tests of this project, only number 9 was applied in `src/`. To apply one, and build `qcc` again (needed for 2, 3, 6, 7 and 9):
 
-    cd src && patch -p2 < ../gpu-tree/cuda/basilisk-bugs/1-display.patch
-    make -C ast && make qcc
+    patch -d $BASILISK -p2 < 1-display.patch
+    make -C $BASILISK/ast && make -C $BASILISK qcc
 
 In a copy of `src/`, first delete `qcc`, `include.o` and `postproc.o`, and set `BASILISK` to the copy: the path of the old folder is written in them.
 
@@ -77,7 +77,7 @@ With `fraction()` in 3D: 8, 11, 14, 17 fields. With the patch it stays at 8. The
     qcc -disable-dimensions -grid=octree 9-fraction.c -o 9c -lm && ./9c
     qcc -source -disable-dimensions -grid=octree 9-fraction.c
 
-`9-automatic.patch` fixes `ast/translate.c`. Once it is applied, these programs print the numbers "with the patch", and `_9-fraction.c` no longer shows the bug. To see it again, use the original version of Basilisk, or in `src/`: `patch -R -p2 < ../gpu-tree/cuda/basilisk-bugs/9-automatic.patch`, and build `qcc` again.
+`9-automatic.patch` fixes `ast/translate.c`. Once it is applied, these programs print the numbers "with the patch", and `_9-fraction.c` no longer shows the bug. To see it again, use the original version of Basilisk, or take the patch away: `patch -d $BASILISK -R -p2 < 9-automatic.patch`, and build `qcc` again.
 
 **10. A tracer transported with `f`** (`f.tracers`) explodes when an almost empty cell is refined: in 2D the amount goes from 0.455 to 2e+09 and 2e+29, in 3D from 0.49 to 1e+14
 

@@ -10,8 +10,11 @@
 # The programs run one after the other. For good timings leave the computer
 # alone meanwhile. Nothing is written in src/.
 
+[ -x "$BASILISK/qcc" ] || {
+  echo "bench.sh: warning: qcc was not found in BASILISK='$BASILISK'." \
+    "Set it first: export BASILISK=/path/to/basilisk/src" >&2; exit 1; }
+export BASILISK=$(realpath "$BASILISK")
 cd "$(dirname "$0")" || exit 1
-export BASILISK=$(realpath ../../../src)
 save=1 levels=()
 for arg in "$@"; do
   case $arg in

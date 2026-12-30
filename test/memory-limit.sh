@@ -14,6 +14,10 @@
 # out, the graphics driver can hang, so the programs cannot use more. Another program on the
 # card changes the results. Nothing is written in src/ or in this folder.
 
+[ -x "$BASILISK/qcc" ] || {
+  echo "memory-limit.sh: warning: qcc was not found in BASILISK='$BASILISK'." \
+    "Set it first: export BASILISK=/path/to/basilisk/src" >&2; exit 1; }
+export BASILISK=$(realpath "$BASILISK")
 cd "$(dirname "$0")" || exit 1
 usage() { sed -n '2,16s/^# \?//p' "${0##*/}"; exit 1; }
 custom=()

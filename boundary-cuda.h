@@ -11,12 +11,12 @@ reads a cell which it also writes, so the order of the threads does not matter:
 * prolongation writes level l and reads l - 1,
 * boundary writes ghost cells and reads cells inside the domain.
 
-T is the type of the field: Real, or float and double in poisson-mixed.cuh. */
+T is the type of the field: Real, or float and double in poisson-mixed-cuda.h. */
 
-#ifndef _BOUNDARY_CUH_
-#define _BOUNDARY_CUH_
+#ifndef _BOUNDARY_CUDA_H_
+#define _BOUNDARY_CUDA_H_
 
-#include "gpu-common.cuh"
+#include "gpu-common-cuda.h"
 #include "tree-links.h"
 
 /**

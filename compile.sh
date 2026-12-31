@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Compiles a Basilisk program with our own tree. The program does not change, only
 # the grid:
 #

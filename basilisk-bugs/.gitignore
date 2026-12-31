@@ -1,0 +1,9 @@
+# written by qcc, and the programs: see README.md
+/_*.c
+/[0-9]
+/[0-9]b
+/7b.c
+/9c
+/10
+/10b
+/*.ppm

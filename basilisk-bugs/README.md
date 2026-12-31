@@ -1,17 +1,17 @@
 # Small programs for the bugs found in Basilisk's `src/`
 
-Checked on 2026-12-28, and numbers 7 to 10 on 2026-12-29.
+Checked on 2026-12-28, and numbers 7 to 10 on 2026-12-29, 11 and 12 on 2026-12-30.
 
-**Each bug has a patch**, `NUMBER-NAME.patch`. For the tests of this project, only number 9 was applied in `src/`. To apply one, and build `qcc` again (needed for 2, 3, 6, 7 and 9):
+**Each bug has a patch**, `NUMBER-NAME.patch`. For the tests of this project, only number 9 was applied in `src/`. To apply one, and build `qcc` again (needed for 2, 3, 6, 7, 9, 11 and 12):
 
     patch -d $BASILISK -p2 < 1-display.patch
     make -C $BASILISK/ast && make -C $BASILISK qcc
 
 In a copy of `src/`, first delete `qcc`, `include.o` and `postproc.o`, and set `BASILISK` to the copy: the path of the old folder is written in them.
 
-All of them can be applied together, in any order. On 2026-12-30, this was tested on a copy of `src/`, with the small programs below and the tests of this project: 170 of 172 pass. The two others, "drop 2D, curvature" and "drop 3D, curvature", fail because of number 4: it changes the path of the solver a little, and the last bit then decides. For all the 253 programs of `src/test/` and `src/examples/`, `qcc` writes the same C code with the new patches 1, 2, 3, 5 and 6, but for the corrected lines.
+All of them can be applied together, in any order. On 2026-12-30, numbers 1 to 10 were tested on a copy of `src/`, with the small programs below and the tests of this project: 170 of 172 pass. The two others, "drop 2D, curvature" and "drop 3D, curvature", fail because of number 4: it changes the path of the solver a little, and the last bit then decides. For all the 253 programs of `src/test/` and `src/examples/`, `qcc` writes the same C code with the new patches 1, 2, 3, 5 and 6, but for the corrected lines.
 
-Run the commands from this folder, with `BASILISK` set to the `src/` folder. Only `5-kernel.c` uses the graphics card. They leave programs and `_*.c` files here, which can be deleted.
+Run the commands from this folder, with `BASILISK` set to the `src/` folder. Only `5-kernel.c`, and the programs of 11 and 12 if you link them, use the graphics card. They leave programs and `_*.c` files here, which can be deleted.
 
 **1. `display ("")`**: "global-buffer-overflow" in `display_internal()`
 
@@ -85,3 +85,22 @@ With `fraction()` in 3D: 8, 11, 14, 17 fields. With the patch it stays at 8. The
     qcc -disable-dimensions -grid=octree 10-tracer.c -o 10b -lm && ./10b
 
 `10-tracer.patch` is a possible fix of `vof.h`, tested on a copy of `src/`: the amount no longer changes with this program. In `../test/long-drops.c` it changes by at most 0.4%, against a factor of 7e10 without the patch. To test it on another copy, build all of `qcc` again there, also `include.o`: the path of `src/` is written in it.
+
+**11. `draw.h` does not compile with the GPU grids**: "too few arguments for macro 'foreach_stencil'". `-c` only compiles, so this needs no graphics card
+
+    qcc -disable-dimensions -grid=cuda/multigrid -c 11-draw.c -o /dev/null
+
+On these grids `foreach_stencil()` has three more arguments, which `foreach_visible_stencil()` does not give. Behind this there is a second problem: only a loop with a `_stencil` version copies its fields from the card. `foreach_visible_plane()` and `foreach_leaf()` have none, so in 3D `squares()` draws zeros.
+
+`11-draw.patch` corrects `draw.h` and `ast/translate.c`. Eight kinds of drawings in 2D and seven in 3D were compared with the CPU. With the grids of this project, all the pictures are the same. With `cuda/multigrid`, some colours differ by rounding, and `isoline()` has wrong lines at the top and right edges: the last vertices are wrong there, also without `draw.h`. This is not solved, and looks like [a bug which is already reported](http://basilisk.fr/sandbox/bugs/gpu_vertex_scalar_bc_zero.c).
+
+**12. `embed.h` does not compile with the GPU grids**: "'val' undeclared", in `embed_force()`
+
+    qcc -disable-dimensions -grid=cuda/multigrid -c 12-embed.c -o /dev/null
+    qcc -disable-dimensions -grid=cuda/multigrid -c 12-names.c -o /dev/null
+
+The cause is in `qcc`. It looks for the variables which a kernel uses, also in the functions it calls, but there it still sees the local variables and parameters of the caller. `embed_force()` has a variable `val`, and calls `dirichlet_gradient()`, where `s[]` is written `val(s,0,0)`. `12-names.c` shows it without `embed.h`.
+
+`12-embed.patch` corrects `ast/references.c`: `embed.h` does not change. The forces of `12-embed.c` are then the same as on the CPU, but the loop itself runs on the CPU ("unknown function 'constant'").
+
+With 11 and 12, 31 more programs of `src/test/` and `src/examples/` can be translated for `cuda/multigrid`, and none less. All the 172 tests of this project pass with these two patches. OpenGL, HIP, OpenCL and Metal were not run.

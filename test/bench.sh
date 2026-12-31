@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Compares the speed of the GPU, in single and double precision, with that of
 # Basilisk on the CPU in double precision, on 3D adapted meshes. The last
 # operations change the mesh: they run on one core of the CPU, see bench.c.
@@ -30,7 +30,7 @@ THREADS=${THREADS:-$cores}
 B=$(mktemp -d) || exit 1
 trap 'rm -rf "$B"' EXIT
 for p in float double cpu adapt; do
-  mkdir $B/$p && cp ../*.h ../*.c ../*.cu ../*.cuh *.c *.h *.cu $B/$p || exit 1
+  mkdir $B/$p && cp ../*.h ../*.c ../*.cu *.c *.h *.cu $B/$p || exit 1
 done
 
 QCC="$BASILISK/qcc -O2 -Wall -disable-dimensions -grid=octree"

@@ -5,7 +5,7 @@ Three kernels which fill the halo cells, with the same mesh and the same values:
 
   stored     reads them from 2^d arrays, as the driver did before
   by cell    one thread for each halo cell, which finds them with the links:
-             prolongation() of boundary.cuh
+             prolongation() of boundary-cuda.h
   by family  one thread for each halo family: reads the 3^d cells around the
              parent once, then does all the children
 
@@ -29,7 +29,7 @@ In a temporary folder, with D the folder of tree.c:
 #include <algorithm>
 #include <vector>
 #include "tree-gpu.cu"
-#include "renumber.cuh"
+#include "renumber-cuda.h"
 
 static const double L0 = 8.;
 

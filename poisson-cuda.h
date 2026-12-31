@@ -12,13 +12,13 @@ run on the CPU as it is, and its loops on the card.
 
 * the loop bodies below are what qcc has to generate,
 * mg_cycle() and mg_solve() are plain control code, and stay on the CPU,
-* the rest is in loops.cuh, boundary.cuh and faces.cuh. */
+* the rest is in loops-cuda.h, boundary-cuda.h and faces-cuda.h. */
 
-#ifndef _POISSON_CUH_
-#define _POISSON_CUH_
+#ifndef _POISSON_CUDA_H_
+#define _POISSON_CUDA_H_
 
-#include "loops.cuh"
-#include "faces.cuh"
+#include "loops-cuda.h"
+#include "faces-cuda.h"
 
 /**
 ## The bodies of the loops */
@@ -186,7 +186,7 @@ static TreeMgStats mg_solve (const TreeLinks * d, Real * a, const Real * b,
     resb = s.resa;
   }
   if (s.resa > tolerance)
-    fprintf (stderr, "poisson.cuh: warning: convergence not reached after %d "
+    fprintf (stderr, "poisson-cuda.h: warning: convergence not reached after %d "
              "iterations\n  res: %g sum: %g nrelax: %d tolerance: %g\n",
              s.i, s.resa, s.sum, s.nrelax, tolerance);
 

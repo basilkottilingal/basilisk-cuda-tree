@@ -26,11 +26,11 @@ others, gives it in float: the body then takes a PointOf<float>.
 
 To be included by tree-gpu.cu. */
 
-#ifndef _LOOPS_CUH_
-#define _LOOPS_CUH_
+#ifndef _LOOPS_CUDA_H_
+#define _LOOPS_CUDA_H_
 
 #include <cmath>
-#include "gpu-common.cuh"
+#include "gpu-common-cuda.h"
 #include "tree-links.h"
 
 /**

@@ -1,0 +1,65 @@
+--- a/src/draw.h
++++ b/src/draw.h
+@@ -332,10 +332,31 @@
+   }
+ }
+ 
++/**
++On GPUs, the stencils import the fields. Drawing itself is always done
++on the CPU (i.e. *parallel* is zero). */
++
++#if _GPU
++macro2 foreach_visible_stencil (bview * view, char flags, Reduce reductions,
++				int _parallel, External * _externals, const char * _kernel)
++{
++  foreach_stencil (flags, reductions, 0, _externals, _kernel)
++    {...}
++}
++
++macro2 foreach_visible_plane_stencil (bview * view, coord n1, double alpha1,
++				      char flags, Reduce reductions,
++				      int _parallel, External * _externals, const char * _kernel)
++{
++  foreach_stencil (flags, reductions, 0, _externals, _kernel)
++    {...}
++}
++#else // !_GPU
+ macro2 foreach_visible_stencil (bview * view, char flags, Reduce reductions) {
+   foreach_stencil (flags, reductions)
+     {...}
+ }
++#endif // !_GPU
+ 
+ /**
+ A similar technique can be used to traverse the cells which are both
+@@ -354,7 +375,8 @@
+     glNormal3d (x, y, z);
+ }
+ 
+-macro2 foreach_visible_plane (bview * view, coord n1, double alpha1)
++macro2 foreach_visible_plane (bview * view, coord n1, double alpha1,
++			      char flags = 0, Reduce reductions = None)
+ {
+   {
+     coord _n = {(n1).x, (n1).y, (n1).z};
+@@ -1295,7 +1317,7 @@
+ 	  }
+       }
+       else // Z.i > 0
+-	foreach_leaf() // fixme: foreach_visible() would be better
++	foreach (serial) // fixme: foreach_visible() would be better
+ 	  if (f.i < 0 || f[] != nodata) {
+ 	    glBegin (GL_TRIANGLE_FAN);
+ 	    color_vertex ((4.*f[] +
+--- a/src/ast/translate.c
++++ b/src/ast/translate.c
+@@ -2802,7 +2802,8 @@
+       
+       TranslateData * d = data;
+       bool parallel = d->parallel && !(flags & fserial) &&
+-	strcmp (ast_terminal (identifier)->start, "foreach_visible");
++	strcmp (ast_terminal (identifier)->start, "foreach_visible") &&
++	strcmp (ast_terminal (identifier)->start, "foreach_visible_plane");
+       optional_arguments (n, stack);
+       Ast * stencil = ast_copy (n);
+       if (!ast_stencil (stencil, parallel, flags & foverflow, flags & fnowarning)) {

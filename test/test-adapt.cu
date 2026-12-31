@@ -1,6 +1,6 @@
 /* See test-adapt.h */
 #include "tree-gpu.cu"
-#include "renumber.cuh"
+#include "renumber-cuda.h"
 #include "test-adapt.h"
 
 struct Card {

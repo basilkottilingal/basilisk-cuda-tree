@@ -22,7 +22,7 @@ If the memory of the CPU runs out the graphics driver can hang, so limit it.
 36 million cells is the most for 6 GB on the card. */
 
 #include "tree-gpu.cu"
-#include "renumber.cuh"
+#include "renumber-cuda.h"
 
 static const double L0 = 8.;
 

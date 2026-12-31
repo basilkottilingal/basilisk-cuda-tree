@@ -9,7 +9,7 @@ card and the CPU:
   2. copy           the decisions, 2 bits per cell, to the CPU
   3. mesh     CPU   tree_refine() and tree_coarsen(), with the 2:1 balance
   4. links    card  from the list of the families which have changed
-  5. lists    card  leaves, halo cells, faces... (links.cuh)
+  5. lists    card  leaves, halo cells, faces... (links-cuda.h)
   6. fill     card  the new cells, then boundary()
 
 The fields are only on the card, and do not move: the ids do not change.
@@ -21,7 +21,7 @@ This file uses the tree of the CPU, and is not needed by the other kernels.
 So it is not in tree-gpu.cu, but is included after it by the program:
 
   #include "tree-gpu.cu"
-  #include "adapt.cuh"
+  #include "adapt-cuda.h"
 
   Tree * t = tree_new (5, 0);
   TreeLinks d = {0};
@@ -37,15 +37,15 @@ In Basilisk C this is adapt_wavelet ({T}, (double[]){0.01}, 8, 1, {T, u}). The
 tree, its copy on the card and the size of the domain are global variables
 there, and the lists of fields are written by qcc. */
 
-#ifndef _ADAPT_CUH_
-#define _ADAPT_CUH_
+#ifndef _ADAPT_CUDA_H_
+#define _ADAPT_CUDA_H_
 
 #include <chrono>
 #include <vector>
 #include "tree.h"
-#include "links.cuh"
-#include "loops.cuh"
-#include "poisson.cuh"                              /* Bilinear */
+#include "links-cuda.h"
+#include "loops-cuda.h"
+#include "poisson-cuda.h"                              /* Bilinear */
 
 /**
 ## Fields

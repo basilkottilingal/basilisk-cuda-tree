@@ -5,7 +5,7 @@ Used by test-heat.c */
 
 #include <cstdio>
 #include <cstdlib>
-#include "gpu-common.cuh"
+#include "gpu-common-cuda.h"
 #include "tree-links.h"
 
 /* T += dt*lap, on the leaves */

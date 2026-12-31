@@ -14,13 +14,13 @@ Only the basic functions of CUDA are used (cudaMalloc, cudaFree, cudaMemcpy,
 cudaMemset), and blocks of threads with shared memory. They have not changed
 since the first versions.
 
-To be included after tree-gpu.cu: see adapt.cuh. */
+To be included after tree-gpu.cu: see adapt-cuda.h. */
 
-#ifndef _LINKS_CUH_
-#define _LINKS_CUH_
+#ifndef _LINKS_CUDA_H_
+#define _LINKS_CUDA_H_
 
 #include <vector>
-#include "gpu-common.cuh"
+#include "gpu-common-cuda.h"
 #include "tree.h"
 
 /**

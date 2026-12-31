@@ -1,7 +1,7 @@
 /**
 # Multigrid in mixed precision
 
-Solves the equation of [poisson.cuh](poisson.cuh), with the same steps, and with
+Solves the equation of [poisson-cuda.h](poisson-cuda.h), with the same steps, and with
 variable coefficients. poisson-mixed.h does it for Basilisk.
 
   div (alpha*grad a) + lambda*a = b
@@ -48,16 +48,16 @@ opposite faces, so these need all their digits.
   mixed-precision multigrid solvers", SIAM J. Sci. Comput. 43(5), S392-S419,
   2021. doi:10.1137/20M1348571. How precise each level has to be. */
 
-#ifndef _POISSON_MIXED_CUH_
-#define _POISSON_MIXED_CUH_
+#ifndef _POISSON_MIXED_CUDA_H_
+#define _POISSON_MIXED_CUDA_H_
 
-#include "loops.cuh"
-#include "faces.cuh"
+#include "loops-cuda.h"
+#include "faces-cuda.h"
 
 /**
 ## The correction, in float
 
-These are SetZero, Bilinear and Relax of poisson.cuh. PointOf<float> gives
+These are SetZero, Bilinear and Relax of poisson-cuda.h. PointOf<float> gives
 Delta in float, so there is no operation in double. */
 
 typedef PointOf<float> PointFloat;
@@ -112,7 +112,7 @@ struct MixedBilinear {
   }
 };
 
-/* red/black, see Relax in poisson.cuh */
+/* red/black, see Relax in poisson-cuda.h */
 struct MixedRelax {
   float * a; const float * b; Coefficients<float> k; int parity;
   __device__ void operator() (const PointFloat & p) const
@@ -139,7 +139,7 @@ struct MixedRelax {
 The only loops which use both types. */
 
 /* The flux alpha*grad a along axis d, on the faces of the leaves: face_gradient()
-   of faces.cuh in double, times the field alpha */
+   of faces-cuda.h in double, times the field alpha */
 __global__ void mixed_flux (TreeLinks t, int d, const double * a, double * g,
                             const Real * alpha, double L0)
 {
@@ -292,7 +292,7 @@ TreeMgStats gpu_poisson_mixed_general (const TreeLinks * d, double * a,
     resb = s.resa;
   }
   if (!(s.resa <= tolerance))                                /* also if NaN */
-    fprintf (stderr, "poisson-mixed.cuh: warning: convergence not reached after "
+    fprintf (stderr, "poisson-mixed-cuda.h: warning: convergence not reached after "
              "%d iterations\n  res: %g sum: %g nrelax: %d tolerance: %g\n",
              s.i, s.resa, s.sum, s.nrelax, tolerance);
   mixed_free (&m);

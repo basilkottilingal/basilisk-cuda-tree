@@ -1,0 +1,20 @@
+--- a/src/ast/references.c
++++ b/src/ast/references.c
+@@ -74,6 +74,17 @@
+   if (!strcmp (ast_terminal (ref)->file, "ast/defaults.h")) // ignore "internal" variables and macros
+     return;
+ 
++  /**
++  Within a function called by the kernel, the stack still contains the
++  local variables and parameters of its callers. This function cannot
++  use them: this is another variable, or macro, with the same name. */
++
++  Ast * function = ast_parent (ref, sym_function_definition);
++  if (a->scope->sym == sym_function_definition && function && function != a->scope &&
++      (ast_parent (ref, sym_compound_statement) ||
++       ast_parent (ref, sym_parameter_declaration)))
++    return;
++
+   if (!is_local_declaration (ref, stack, a->scope) &&
+       !fast_stack_find (a->nonlocals, ast_terminal (ref)->start)) {
+ 

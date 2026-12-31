@@ -8,7 +8,7 @@ Used by test-tree-links.c */
 #include <cmath>
 #include <chrono>
 #include <vector>
-#include "gpu-common.cuh"
+#include "gpu-common-cuda.h"
 #include "tree-links.h"
 
 TREE_FN int move (const TreeLinks * t, int id, const int * o)

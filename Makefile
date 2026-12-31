@@ -26,6 +26,9 @@
 #   BGHOSTS=1           only one layer of ghost cells gets values. Default: GHOSTS (2).
 #                       Not if the program needs two, e.g. with heights.h or embed.h
 
+# Without files it does nothing, but the wiki of Basilisk then sees that this is a Makefile
+.PRECIOUS:
+
 GRID      ?= cuda/octree
 HERE      := $(patsubst %/,%,$(dir $(realpath $(lastword $(MAKEFILE_LIST)))))
 CUDA_ARCH ?= sm_86
@@ -72,7 +75,7 @@ ifneq ($(CARD),)
 endif
 
 # Any source file makes the whole library again, and this file too: it has the flags
-SOURCES := $(wildcard $(addprefix $(HERE)/,*.h *.c *.cu *.cuh)) $(HERE)/Makefile
+SOURCES := $(wildcard $(addprefix $(HERE)/,*.h *.c *.cu)) $(HERE)/Makefile
 
 .SUFFIXES:
 MAKEFLAGS += -r

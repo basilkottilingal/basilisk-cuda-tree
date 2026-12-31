@@ -222,7 +222,7 @@
   The ghost value on one side of the box is a*s + b + c*Delta, where s is the
   cell inside. a, b and c are the same all along the side. The sides are
   ordered as in Basilisk: right, left, top, bottom, front, back. Always in
-  double, for poisson-mixed.cuh: each kernel rounds them to its own type. */
+  double, for poisson-mixed-cuda.h: each kernel rounds them to its own type. */
 
   typedef struct { double a, b, c; } TreeBC;
 
@@ -272,7 +272,7 @@
                              double L0);
 
   /* Fills all the cells from the leaves, as boundary() in Basilisk: refined
-     and halo cells, and ghost cells (boundary.cuh). bc: 2*dimension sides */
+     and halo cells, and ghost cells (boundary-cuda.h). bc: 2*dimension sides */
   void   gpu_boundary       (const TreeLinks * d, Real * p, const TreeBC * bc,
                              double L0);
 
@@ -282,7 +282,7 @@
   void   gpu_ghosts_level       (const TreeLinks * d, Real * p,
                                  const TreeBC * bc, double L0, int l);
 
-  /* Face fields (faces.cuh). For a conservative scheme: compute a flux on the
+  /* Face fields (faces-cuda.h). For a conservative scheme: compute a flux on the
      faces, then gpu_flux_matching(), then gpu_divergence(). */
   FaceField gpu_face_new    (int max);            /* starts at zero */
   void   gpu_face_free      (FaceField * f);
@@ -292,12 +292,12 @@
   void   gpu_divergence     (const TreeLinks * d, FaceField f, Real * out,
                              double L0);          /* on the leaves only */
 
-  /* boundary_level() and restriction() of Basilisk (loops.cuh) */
+  /* boundary_level() and restriction() of Basilisk (loops-cuda.h) */
   void   gpu_boundary_level (const TreeLinks * d, Real * p, const TreeBC * bc,
                              double L0, int l);
   void   gpu_restriction    (const TreeLinks * d, Real * p);
 
-  /* A sample multigrid solver (poisson.cuh), for
+  /* A sample multigrid solver (poisson-cuda.h), for
      div (grad a) + lambda*a = b. a: initial guess, then the solution */
   typedef struct {
     int i;                /* number of iterations */
@@ -310,7 +310,7 @@
                              const TreeBC * bc, double lambda,
                              double tolerance, int nrelax, double L0);
 
-  /* The same in mixed precision (poisson-mixed.cuh): a, b and the residual in
+  /* The same in mixed precision (poisson-mixed-cuda.h): a, b and the residual in
      double, the correction in float, with or without SINGLE_PRECISION */
   TreeMgStats gpu_poisson_mixed (const TreeLinks * d, double * a,
                                  const double * b, const TreeBC * bc,

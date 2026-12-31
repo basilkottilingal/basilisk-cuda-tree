@@ -6,7 +6,7 @@
 #include <cstdlib>
 #include <vector>
 #include <unordered_map>
-#include "gpu-common.cuh"
+#include "gpu-common-cuda.h"
 #include "nano-vdb.h"
 
 #if dimension != 3

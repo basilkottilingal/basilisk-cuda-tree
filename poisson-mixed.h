@@ -3,7 +3,7 @@
 
 poisson_mixed() has the arguments of [poisson()](/src/poisson.h), and returns the
 same statistics. The residual is computed in double, the multigrid correction in
-float: see [poisson-mixed.cuh]().
+float: see [poisson-mixed-cuda.h]().
 
 With POISSON_MIXED, this header must be included first. The solvers included after
 it then use poisson_mixed() in place of poisson(), also in project():

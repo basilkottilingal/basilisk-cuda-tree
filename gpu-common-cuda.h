@@ -3,8 +3,8 @@
 
 Only for nvcc. What gcc, qcc and NVRTC also need is in tree-cuda-common.h. */
 
-#ifndef _GPU_COMMON_CUH_
-#define _GPU_COMMON_CUH_
+#ifndef _GPU_COMMON_CUDA_H_
+#define _GPU_COMMON_CUDA_H_
 
 #include <cstdio>
 #include <cstdlib>

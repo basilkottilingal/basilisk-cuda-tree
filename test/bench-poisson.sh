@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Multigrid in single, double and mixed precision: time of each part, memory and
 # convergence, in 3D. See bench-poisson.cu.
 #
@@ -17,7 +17,7 @@ trap 'rm -rf "$B"' EXIT
 
 build() { # float or double
   local P=; [ $1 = float ] && P=-DSINGLE_PRECISION
-  mkdir $B/$1 && cp ../*.h ../*.c ../*.cu ../*.cuh bench-poisson.cu $B/$1 &&
+  mkdir $B/$1 && cp ../*.h ../*.c ../*.cu bench-poisson.cu $B/$1 &&
   cd $B/$1 &&
   gcc -std=c99 -O2 -fopenmp $P -Ddimension=3 -c nano-vdb.c family-pool.c tree.c &&
   nvcc -arch=sm_86 -O2 $P -Ddimension=3 bench-poisson.cu *.o -lgomp -o bench

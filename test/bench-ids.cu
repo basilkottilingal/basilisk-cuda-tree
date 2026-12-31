@@ -25,7 +25,7 @@ double precision the last one is 4 MB, about the size of the L2 cache. */
 #include <algorithm>
 #include <random>
 #include "tree-gpu.cu"
-#include "renumber.cuh"
+#include "renumber-cuda.h"
 
 static const double L0 = 8.;
 

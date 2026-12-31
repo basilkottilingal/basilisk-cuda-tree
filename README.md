@@ -82,7 +82,7 @@ Compile and run, for example the vortex ring (maximum level 7, until t = 0.1):
 ## Methods
 
 | Method | In short |
-|---|---|
+|------------------|------------------------------------------------------|
 | **NanoVDB-like lookup** | A sparse table on the CPU, from (level, i, j, k) to the cell. Written for this project: the library NanoVDB is not needed |
 | **Family ids** | A cell is a number. The 2^d children of a cell are a *family*, with consecutive numbers. They do not change until you renumber |
 | **Links, not lookups, on the card** | The card has the neighbours of each family, and finds a neighbour cell with one read |
@@ -109,9 +109,11 @@ A cell is here any cell of the tree, also the refined, halo and ghost cells: 1.5
 
 | Program, 3D | Precision | Scalars | Level | Leaves | Cells |
 |---|---|---|---|---|---|
-| Poisson solver alone | double | 2, and 3 while solving | 11 | 23 million | 43 million |
-| Vortex ring, Navier-Stokes | single | 23 | 12 | 12 million | 18 million |
-| Vortex ring, Navier-Stokes | double | 23 | 12 | 7.5 million | 14 million |
+| Poisson solver | double | 2 (+3) | 11 | 23 M | 43 M |
+| Vortex ring | single | 23 | 12 | 12 M | 18 M |
+| Vortex ring | double | 23 | 12 | 7.5 M | 14 M |
+
+M: million. (+3): while solving. The vortex ring uses the Navier-Stokes solver.
 
 What it means for the number of scalars, in double precision (calculated, with 5.3 GB for the tree and the scalars):
 
@@ -140,11 +142,11 @@ Count the temporary fields too: a two-phase flow with surface tension in 3D has 
 `src/` can stay as it is, but these are known problems of Basilisk (version of December 2026):
 
 | Problem | What to do |
-|---|---|
+|------------------------------------|------------------------------------|
 | Fields made by `automatic()` are never freed: the memory grows, e.g. with `fraction()` in 3D | Apply [this patch](basilisk-bugs/9-automatic.patch) to `qcc`. Used for our tests |
 | `curvature()` and `position()` cannot be kernels | `curvature-card.h`, see above |
 | `f.tracers` can explode when an almost empty cell is refined, on all grids | Try [this patch](basilisk-bugs/10-tracer.patch) of `vof.h`, a possible fix. Watch the total amount of the tracer |
-| `embed.h` and `draw.h` do not compile for GPU grids, also Basilisk's own | Not solved here |
+| `draw.h` and `embed.h` do not compile for GPU grids, also Basilisk's own | Apply [this patch](basilisk-bugs/11-draw.patch) for `draw.h`, and [this one](basilisk-bugs/12-embed.patch) for `embed.h`. Some loops of `embed.h` still run on the CPU |
 | Arrays with two dimensions are wrong in kernels: the loop runs on the CPU | Use an array with one dimension |
 | A `#include "grid/..."` in the program wins over `-grid=` | Remove this line |
 
@@ -157,7 +159,7 @@ All the problems found, with a small program and a patch for each, and how to ap
 | Test | Difference |
 |---|---|
 | Refine, coarsen, `adapt_wavelet()`, `poisson()` | 1e-13 |
-| Navier-Stokes with a tracer, 12 steps, adapted at each step | 1e-14 |
+| Navier-Stokes with a tracer, 12 steps, adapted each time | 1e-14 |
 | Two-phase drop with surface tension, 3D, 3 steps | 2e-14 |
 
 ```sh
@@ -192,13 +194,13 @@ make -f /path/to/basilisk-cuda-tree/Makefile ring GRID=cuda/double/octree FLAGS=
 
 | Option | Where | Meaning |
 |---|---|---|
-| `BASILISK` | environment | The folder `src/` of Basilisk. Needed to compile a program |
-| `CUDA_ARCH` | environment, or `make` | Generation of the card. Default: `sm_86` |
-| `TREE_LIB` | environment, or `make` | Where the libraries are kept. Default: `lib/` |
-| `-DPRINTNKERNELS=1` | `qcc` | Summary of kernels and copies at the end |
-| `-DPRINTKERNELERROR=1` | `qcc` | Prints the kernels which do not compile |
-| `-DPRINTKERNEL=1` | `qcc` | Prints all the kernels |
-| `-DRENUMBERING_STEPS=20` | `qcc` | Steps between two renumberings. Default: 15 |
+| `BASILISK` | environment | The folder `src/` of Basilisk |
+| `CUDA_ARCH` | same, or `make` | Type of card. Default: `sm_86` |
+| `TREE_LIB` | same, or `make` | Folder of the libraries: `lib/` |
+| `-DPRINTNKERNELS=1` | `qcc` | Summary of kernels and copies |
+| `-DPRINTKERNELERROR=1` | `qcc` | Kernels which do not compile |
+| `-DPRINTKERNEL=1` | `qcc` | All the kernels |
+| `-DRENUMBERING_STEPS=20` | `qcc` | Renumber every 20 steps, not 15 |
 
 After a change of `CUDA_ARCH`, remove the old libraries first: `make clean`.
 
@@ -226,12 +228,12 @@ Only the CPU uses it, when it changes the tree. Empty nodes are used again.
 
 | For each family | For each cell |
 |---|---|
-| The first cell of the 3^d families around it (itself included) | The first child |
+| First cells of the 3^d families around it | First child |
 | Parent | Flags: leaf, halo, ghost |
 | Level | The fields |
 | Indices of the first cell | |
 
-In 3D the neighbours take 27 numbers for 8 cells: 13.5 bytes per cell. The 6 neighbours of each cell would take 24, without the diagonal ones. The position of the cell in its family says which of the 27 to read.
+The family itself is one of the 3^d. In 3D the neighbours take 27 numbers for 8 cells: 13.5 bytes per cell. The 6 neighbours of each cell would take 24, without the diagonal ones. The position of the cell in its family says which of the 27 to read.
 
 ### Halo and ghost cells
 
@@ -241,8 +243,10 @@ They are normal cells with a value, as in Basilisk, so a stencil never has to lo
 |---|---|---|
 | `refined` | Refined cells | Their children |
 | `halo` | Halo cells | The parent, and its neighbours |
-| `ghost_target` | Ghost cells | `ghost_source`, a cell inside; `ghost_side` says which walls are crossed |
+| `ghost_target` | Ghost cells | `ghost_source`, a cell inside |
 | `coarse [d]` | Coarse faces beside finer cells | The fine faces |
+
+`ghost_side` says which walls are crossed.
 
 Only the ghost cells keep the number of the cell they read. The others find it with the links. Storing all of them was tried: 23% more memory in 3D, and no faster there. In 2D it was up to 9% faster for Poisson.
 
@@ -282,21 +286,21 @@ When there is no room for a new cell, the number of places doubles: 4.2, 8.4, th
 ```c
 event init (i = 0)
 {
-  family_reserve (_tree->pool, 14000000/8);      /* 8 cells for each family, 4 in 2D */
+  family_reserve (_tree->pool, 14000000/8); // 8 cells for each family, 4 in 2D
   ...
 }
 ```
 
 This only works with the grids of this project. The vortex ring at level 12, with a thin core (0.03, in a box of size 8), adapted at each step:
 
-| Precision | Reserved | Leaves | Cells | Memory of the card | One step |
+| Precision | Reserved | Leaves | Cells | Memory | One step |
 |---|---|---|---|---|---|
-| double | no | 4.4 million | 7.3 million | 3.2 GB | 0.68 s |
-| double | 14 million | 6.1 million | 11.0 million | 5.1 GB | 1.1 s |
-| double | 14 million | 7.5 million | 14.0 million | 5.2 GB | 1.3 s |
-| single | 24 million | 11.7 million | 18.1 million | 5.0 GB | 0.9 s |
+| double | no | 4.4 M | 7.3 M | 3.2 GB | 0.68 s |
+| double | 14 M | 6.1 M | 11.0 M | 5.1 GB | 1.1 s |
+| double | 14 M | 7.5 M | 14.0 M | 5.2 GB | 1.3 s |
+| single | 24 M | 11.7 M | 18.1 M | 5.0 GB | 0.9 s |
 
-The memory is the highest value seen during the run. `test/memory-limit.sh` runs these cases again, and those of [Memory limits](#memory-limits), one after the other in about 6 minutes. It can also try another size:
+M: million. The memory is the highest value seen on the card during the run. `test/memory-limit.sh` runs these cases again, and those of [Memory limits](#memory-limits), one after the other in about 6 minutes. It can also try another size:
 
 ```sh
 ./test/memory-limit.sh                         # all of them
@@ -335,14 +339,14 @@ All the 218 programs of Basilisk's `src/test/` were compiled for this grid. **No
 ## Files
 
 | Files | Content |
-|---|---|
+|----------------------------|--------------------------------------------|
 | `compile.sh`, `Makefile` | To compile a program |
 | `grid/` | The names for `-grid=` |
 | `poisson-mixed.h`, `renumbering-event.h`, `curvature-card.h` | To include in your program |
 | `nano-vdb.*`, `family-pool.*`, `tree.*` | The tree on the CPU |
 | `tree-links.h`, `tree-range.h` | The links and lists, for the CPU and the card |
 | `tree-grid*.h`, `tree-kernel.h`, `tree-card*` | The grid for Basilisk, and the driver of the card |
-| `tree-gpu.cu`, `*.cuh` | Kernels written by hand: boundaries, faces, Poisson, adaptation, renumbering |
+| `tree-gpu.cu`, `*-cuda.h` | Kernels written by hand: boundaries, faces, Poisson, adaptation, renumbering |
 | `test/` | Tests and benchmarks |
 | `basilisk-bugs/` | Problems found in Basilisk, with patches |
 

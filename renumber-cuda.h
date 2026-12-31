@@ -18,10 +18,10 @@ do not change.
 The CPU finds the order, and sends one int for each family. Then the CPU and
 the card both move their own arrays, at the same time. The lists come last. */
 
-#ifndef _RENUMBER_CUH_
-#define _RENUMBER_CUH_
+#ifndef _RENUMBER_CUDA_H_
+#define _RENUMBER_CUDA_H_
 
-#include "adapt.cuh"
+#include "adapt-cuda.h"
 
 /* size values for each family */
 template <typename T>

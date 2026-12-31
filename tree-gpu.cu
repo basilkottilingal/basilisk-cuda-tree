@@ -5,7 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <vector>
-#include "gpu-common.cuh"
+#include "gpu-common-cuda.h"
 #include "tree-links.h"
 
 static int ngroups (const TreeLinks * t)
@@ -239,8 +239,8 @@ void gpu_laplacian (const TreeLinks * d, const Real * p, Real * out, double L0)
   CUDA (cudaGetLastError());
 }
 
-#include "boundary.cuh"
-#include "faces.cuh"
-#include "loops.cuh"
-#include "poisson.cuh"
-#include "poisson-mixed.cuh"
+#include "boundary-cuda.h"
+#include "faces-cuda.h"
+#include "loops-cuda.h"
+#include "poisson-cuda.h"
+#include "poisson-mixed-cuda.h"

@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # How many cells fit on the card, with how many scalars? Runs the examples of "Memory
 # limits" and "Large meshes" in the README, one after the other:
 #

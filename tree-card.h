@@ -49,7 +49,7 @@
   void   card_new_cells   (void);     /* the fields are zero in the new ones */
   int    card_coarsen     (Tree * t);
 
-  /* gpu_renumber() of renumber.cuh, with the first n scalars: the best order for the
+  /* gpu_renumber() of renumber-cuda.h, with the first n scalars: the best order for the
      ids, on the CPU and on the card. card_mesh() must be called before. Returns
      false, and does nothing, if the mesh has not changed since the last time */
   bool   card_renumber    (Tree * t, int n);

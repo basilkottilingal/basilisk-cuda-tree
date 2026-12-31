@@ -11,8 +11,8 @@ of qcc are text: they are compiled here with NVRTC, which is a part of CUDA. */
 #include <cuda.h>
 #include <nvrtc.h>
 #include "tree-gpu.cu"
-#include "adapt.cuh"
-#include "renumber.cuh"
+#include "adapt-cuda.h"
+#include "renumber-cuda.h"
 #include "tree-card.h"
 
 #define FRONT TREE_NCHILDREN            /* see FIELDS_FRONT in tree-grid.h */
@@ -80,7 +80,7 @@ const TreeLinks * card_links (void)
 /**
 ## Adapting
 
-The steps of adapt.cuh, but the loops on the fields are kernels made by qcc:
+The steps of adapt-cuda.h, but the loops on the fields are kernels made by qcc:
 prolongation() for the error and refine() for the new cells can be any function
 of the program. */
 

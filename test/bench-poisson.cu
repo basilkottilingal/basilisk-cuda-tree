@@ -2,8 +2,8 @@
 # Multigrid in single, double and mixed precision: time and memory
 
 See bench-poisson.sh, which compiles this file twice. In single precision it
-runs poisson.cuh and poisson-mixed.cuh; in double precision, only poisson.cuh:
-poisson-mixed.cuh is the same in both.
+runs poisson-cuda.h and poisson-mixed-cuda.h; in double precision, only poisson-cuda.h:
+poisson-mixed-cuda.h is the same in both.
 
 The mesh is refined around the centre, as in bench.c. We choose the solution, a
 Gaussian, and the right-hand side is its Laplacian *on this mesh*, computed in
@@ -13,8 +13,8 @@ reads it.
 
 usage: bench-poisson LEVEL FILE
 
-Each line of the results: name, then a value for each solver (poisson.cuh, and
-poisson-mixed.cuh in single precision). */
+Each line of the results: name, then a value for each solver (poisson-cuda.h, and
+poisson-mixed-cuda.h in single precision). */
 
 #include <cuda_runtime.h>
 #include <map>
@@ -43,7 +43,7 @@ static cudaError_t counted_free (void * p)
 #define cudaMalloc counted_malloc
 #define cudaFree counted_free
 #include "tree-gpu.cu"
-#include "adapt.cuh"                                          /* AdaptTimer */
+#include "adapt-cuda.h"                                          /* AdaptTimer */
 
 static const double L0 = 8., S0 = 0.25;
 static const int NRELAX = 4;
@@ -51,7 +51,7 @@ static const int NRELAX = 4;
 static TreeLinks d = {};
 static TreeBC bc [2*dimension];
 static Real * a, * b, * zero;
-static double * am, * bm;                 /* for poisson-mixed.cuh */
+static double * am, * bm;                 /* for poisson-mixed-cuda.h */
 static std::vector<double> exact;
 static int depth;
 
@@ -137,7 +137,7 @@ static Profile profile (T * da, T * res, const TreeBC * h, Residual residual,
   return p;
 }
 
-/* solver 0 is poisson.cuh, 1 is poisson-mixed.cuh */
+/* solver 0 is poisson-cuda.h, 1 is poisson-mixed-cuda.h */
 static TreeMgStats solve (int solver, double tolerance)
 {
   return solver ? gpu_poisson_mixed (&d, am, bm, bc, 0, tolerance, NRELAX, L0) :

@@ -10,14 +10,14 @@ there are 2^(d-1) fine faces in place of the coarse one: gpu_flux_matching()
 gives their average to the coarse face. Both sides then see the same flux, and
 what leaves one cell enters the other.
 
-T is the type of the field: Real, or double in poisson-mixed.cuh.
+T is the type of the field: Real, or double in poisson-mixed-cuda.h.
 
 To be included by tree-gpu.cu. */
 
-#ifndef _FACES_CUH_
-#define _FACES_CUH_
+#ifndef _FACES_CUDA_H_
+#define _FACES_CUDA_H_
 
-#include "gpu-common.cuh"
+#include "gpu-common-cuda.h"
 #include "tree-links.h"
 
 /**

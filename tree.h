@@ -213,7 +213,7 @@
   tree_order(). All the ids change, except those of level 0.
 
   Call tree_commit() before, and tree_update() after. If the mesh is also on the
-  card, use gpu_renumber() instead (renumber.cuh). */
+  card, use gpu_renumber() instead (renumber-cuda.h). */
   int    tree_order    (const Tree * t, int * order);
   void   tree_renumber (Tree * t, const int * order);
 

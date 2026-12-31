@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Builds and runs all the tests, on the CPU, then on the graphics card. Several are
 # compiled at once, but their programs run one at a time, also with bench.sh.
 # Everything is built in a temporary folder, with a copy of ../ and of this
@@ -264,8 +264,8 @@ run() { # name function arguments
   local dir=$B/${#names[@]}
   names+=("$1"); shift
   while [ $(jobs -rp | wc -l) -ge $jobs ]; do wait -n; done
-  mkdir -p $dir/cuda && cp ../*.h ../*.c ../*.cu ../*.cuh *.c *.h *.cu $dir
-  cp -r grid $dir && cp -rp ../*.h ../*.c ../*.cu ../*.cuh ../compile.sh ../Makefile ../grid $dir/cuda
+  mkdir -p $dir/cuda && cp ../*.h ../*.c ../*.cu *.c *.h *.cu $dir
+  cp -r grid $dir && cp -rp ../*.h ../*.c ../*.cu ../compile.sh ../Makefile ../grid $dir/cuda
   ( cd $dir; "$@" > log 2>&1; echo $? > status ) &
 }
 

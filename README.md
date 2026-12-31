@@ -2,7 +2,7 @@
 
 An attempt to run the tree of [Basilisk](http://basilisk.fr) in CUDA: adaptive quadtree and octree grids on NVIDIA cards.
 
-It is the cell-based tree of Basilisk, not a tree of blocks. Your program does not change: you choose the grid when you compile. `foreach()` loops, `boundary()` and `adapt_wavelet()` then run on the graphics card. Only the tree itself is refined and coarsened by the CPU.
+Your program does not change: you choose the grid when you compile. `foreach()` loops, `boundary()` and `adapt_wavelet()` then run on the graphics card. Only the tree itself is refined and coarsened by the CPU.
 
 It is tested against Basilisk (see [Tests](#tests)), but it is young: compare a short run with `-grid=octree` before you trust a long one.
 
@@ -40,6 +40,32 @@ Compile and run, for example the vortex ring (maximum level 7, until t = 0.1):
 ./compile.sh -grid=cuda/double/octree test/grid/ring.c -o ring
 ./ring 7 0.1
 ```
+
+`CUDA_ARCH` is `sm_86` by default. For another card, change it like this:
+
+```sh
+make clean
+CUDA_ARCH=sm_89 ./compile.sh -grid=cuda/double/octree test/grid/ring.c -o ring
+```
+or using the makefile
+
+```sh
+make clean
+make test/grid/ring GRID=cuda/double/octree CUDA_ARCH=sm_89
+```
+You can find the target architecture in your PC using
+```sh
+nvidia-smi --query-gpu=compute_cap --format=csv
+```
+
+On an RTX 40 card, it prints:
+```
+compute_cap
+8.9
+```
+To get the value for CUDA_ARCH, remove the dot and write sm_ before it.
+
+### Grids available
 
 | `-grid=` | Runs on | Precision |
 |---|---|---|
@@ -150,7 +176,7 @@ Count the temporary fields too: a two-phase flow with surface tension in 3D has 
 | Arrays with two dimensions are wrong in kernels: the loop runs on the CPU | Use an array with one dimension |
 | A `#include "grid/..."` in the program wins over `-grid=` | Remove this line |
 
-All the problems found, with a small program and a patch for each, and how to apply them: [basilisk-bugs](basilisk-bugs/README.md).
+All the problems found, with a small program and a patch for each, and how to apply them: [https://github.com/basilkottilingal/basilisk-cuda-tree/tree/main/basilisk-bugs](https://github.com/basilkottilingal/basilisk-cuda-tree/tree/main/basilisk-bugs/README.md).
 
 ## Tests
 
@@ -351,7 +377,7 @@ All the 218 programs of Basilisk's `src/test/` were compiled for this grid. **No
 | `basilisk-bugs/` | Problems found in Basilisk, with patches |
 
 ## Tests and benchmarks
-
+- `test/*` are not updated in the sandbox regularly. You can find them at [https://github.com/basilkottilingal/basilisk-cuda-tree/tree/main/test](https://github.com/basilkottilingal/basilisk-cuda-tree/tree/main/test)
 - `test/test.sh` compiles in a temporary folder. Nothing is written in `src/`. The programs run one at a time, as two at once can block the card.
 - `test/bench.sh` compares the card with Basilisk on the CPU, and adds the results to `test/bench.txt`. Leave the computer alone meanwhile.
 - `test/long-drops.c` is a long two-phase simulation, about 10 minutes, to look for leaks and drifts. It is not part of `test.sh`.
